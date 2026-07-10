@@ -45,7 +45,7 @@ final class SettingsViewModel: ObservableObject {
                 savedMessage = ""
             case .failure(let error):
                 saveError = true
-                savedMessage = error.localizedDescription ?? "연결 실패"
+                savedMessage = error.localizedDescription
                 try? await Task.sleep(for: .seconds(4))
                 savedMessage = ""
                 saveError = false

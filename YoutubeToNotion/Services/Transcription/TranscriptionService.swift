@@ -1,5 +1,6 @@
 import Foundation
 import WhisperKit
+import SpeakerKit
 
 enum TranscriptionMode: String, Codable, CaseIterable {
     case standard // 기본
@@ -61,19 +62,22 @@ enum TranscriptionMode: String, Codable, CaseIterable {
     }
 }
 
-struct TranscriptionResult {
+/// App-level transcription output. (Named to avoid colliding with WhisperKit's
+/// TranscriptionResult, which this file also works with.)
+struct TranscriptOutput {
     let text: String
     let language: String
 }
 
 actor TranscriptionService {
     private let modelManager: ModelManagerService
+    private var speakerKit: SpeakerKit?
 
     init(modelManager: ModelManagerService) {
         self.modelManager = modelManager
     }
 
-    func transcribe(audioPath: URL, isLive: Bool = false, durationSeconds: Int = 0) async throws -> TranscriptionResult {
+    func transcribe(audioPath: URL, isLive: Bool = false, durationSeconds: Int = 0) async throws -> TranscriptOutput {
         let pipe = try await modelManager.pipeline()
 
         // Language detection. For live streams, the first 30s is often intro/BGM/silence,
@@ -90,17 +94,37 @@ actor TranscriptionService {
         }
 
         let mode = ConfigService.shared.transcriptionMode
-        let options = mode.decodingOptions(language: detectedLanguage)
+        let diarizationEnabled = ConfigService.shared.speakerDiarization
+        var options = mode.decodingOptions(language: detectedLanguage)
+        if diarizationEnabled {
+            // Speaker-to-text matching works on word timings; without them every
+            // segment is skipped during the merge.
+            options.wordTimestamps = true
+        }
 
         let results = try await pipe.transcribe(audioPath: audioPath.path, decodeOptions: options)
 
         guard !results.isEmpty else {
-            return TranscriptionResult(text: "", language: "unknown")
+            return TranscriptOutput(text: "", language: "unknown")
         }
 
         // VAD chunking returns one TranscriptionResult per chunk; nil/.none returns one.
         // Segment timestamps are already in absolute time via updateSeekOffsetsForResults.
         let allSegments = results.flatMap { $0.segments }
+        let language = results.first?.language ?? "unknown"
+
+        // Speaker diarization: on success the labeled text replaces the plain
+        // transcript; any failure silently falls back to the plain path below.
+        if diarizationEnabled, !allSegments.isEmpty {
+            if let labeled = await speakerLabeledText(
+                results: results,
+                audioPath: audioPath,
+                compressionRatioThreshold: options.compressionRatioThreshold ?? 2.4,
+                noSpeechThreshold: options.noSpeechThreshold ?? 0.6
+            ) {
+                return TranscriptOutput(text: labeled, language: language)
+            }
+        }
         let rawText: String
         if !allSegments.isEmpty {
             rawText = HallucinationFilter.buildText(
@@ -121,9 +145,114 @@ actor TranscriptionService {
             .joined(separator: " ")
 
         let cleanText = RepetitionRemover.remove(from: strippedText)
-        let language = results.first?.language ?? "unknown"
 
-        return TranscriptionResult(text: cleanText, language: language)
+        return TranscriptOutput(text: cleanText, language: language)
+    }
+
+    // MARK: - Speaker Diarization
+
+    private func loadSpeakerKit() async throws -> SpeakerKit {
+        if let kit = speakerKit { return kit }
+        // Models download to the same base folder as the Whisper models
+        // (…/Application Support/YoutubeToNotion/models/argmaxinc/speakerkit-coreml).
+        let kit = try await SpeakerKit(PyannoteConfig(
+            downloadBase: ConfigService.baseDirectory.path,
+            verbose: false
+        ))
+        speakerKit = kit
+        return kit
+    }
+
+    /// Diarizes the audio and rebuilds the transcript as "화자 N:" labeled paragraphs
+    /// (one per speaker turn, separated by newlines). Returns nil when diarization
+    /// fails or no speaker could be matched, so the caller falls back to plain text.
+    private func speakerLabeledText(
+        results: [TranscriptionResult],
+        audioPath: URL,
+        compressionRatioThreshold: Float,
+        noSpeechThreshold: Float
+    ) async -> String? {
+        do {
+            let buffer = try AudioProcessor.loadAudio(
+                fromPath: audioPath.path,
+                channelMode: .sumChannels(nil),
+                startTime: nil,
+                endTime: nil,
+                maxReadFrameSize: nil
+            )
+            let samples = AudioProcessor.convertBufferToArray(buffer: buffer)
+            let kit = try await loadSpeakerKit()
+            let diarization = try await kit.diarize(audioArray: samples)
+            let groups = diarization.addSpeakerInfo(to: results, strategy: .segment)
+
+            // Merge consecutive same-speaker segments into turns, applying the same
+            // hallucination and near-duplicate filters as HallucinationFilter.buildText.
+            var turns: [(speaker: Int?, text: String)] = []
+            var lastAcceptedText: String? = nil
+            for group in groups {
+                for segment in group {
+                    guard let t = segment.transcription else { continue }
+                    if t.compressionRatio > compressionRatioThreshold { continue }
+                    if t.noSpeechProb > noSpeechThreshold { continue }
+                    let text = t.text.trimmingCharacters(in: .whitespaces)
+                    if text.isEmpty { continue }
+                    if let last = lastAcceptedText,
+                       HallucinationFilter.textSimilarity(last, text) > 0.9 { continue }
+                    lastAcceptedText = text
+
+                    // Majority speaker among the segment's word timings
+                    var counts: [Int: Int] = [:]
+                    for word in segment.speakerWords {
+                        if let id = word.speaker.speakerId { counts[id, default: 0] += 1 }
+                    }
+                    let speaker = counts.max(by: { $0.value < $1.value })?.key
+
+                    if !turns.isEmpty, turns[turns.count - 1].speaker == speaker {
+                        turns[turns.count - 1].text += " " + text
+                    } else {
+                        turns.append((speaker, text))
+                    }
+                }
+            }
+
+            // Labels only add information when at least two distinct speakers were
+            // found. This also keeps output clean while macOS 27's CoreML regression
+            // collapses every clustering to a single speaker (argmax-oss-swift #488).
+            let distinctSpeakers = Set(turns.compactMap { $0.speaker })
+            guard distinctSpeakers.count >= 2 else { return nil }
+
+            // Number speakers 1, 2, … in order of first appearance
+            var numbering: [Int: Int] = [:]
+            for turn in turns {
+                if let id = turn.speaker, numbering[id] == nil {
+                    numbering[id] = numbering.count + 1
+                }
+            }
+
+            let paragraphs = turns.compactMap { turn -> String? in
+                let cleaned = Self.cleanSegmentText(turn.text)
+                guard !cleaned.isEmpty else { return nil }
+                if let id = turn.speaker, let n = numbering[id] {
+                    return "화자 \(n): \(cleaned)"
+                }
+                return cleaned
+            }
+            guard !paragraphs.isEmpty else { return nil }
+            return paragraphs.joined(separator: "\n")
+        } catch {
+            return nil
+        }
+    }
+
+    /// Same cleanup the plain path applies globally: strip Whisper special tokens,
+    /// collapse whitespace, remove repetitions — but per speaker turn.
+    private static func cleanSegmentText(_ raw: String) -> String {
+        let stripped = raw
+            .replacingOccurrences(of: #"<\|[^|]+\|>"#, with: "", options: .regularExpression)
+            .components(separatedBy: .whitespaces)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return RepetitionRemover.remove(from: stripped)
     }
 
     /// Detects language from a 30-second window centered at the midpoint of the audio.

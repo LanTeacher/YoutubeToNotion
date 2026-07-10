@@ -68,11 +68,17 @@ struct NotionRichTextProperty: Encodable {
 struct NotionRichTextItem: Encodable {
     let type: String
     let text: NotionTextContent
+    let annotations: NotionAnnotations?
 
-    init(content: String) {
+    init(content: String, bold: Bool = false) {
         self.type = "text"
         self.text = NotionTextContent(content: content)
+        self.annotations = bold ? NotionAnnotations(bold: true) : nil
     }
+}
+
+struct NotionAnnotations: Encodable {
+    let bold: Bool
 }
 
 struct NotionTextContent: Encodable {
@@ -188,5 +194,10 @@ struct NotionBlock: Encodable {
     static func paragraph(text: String) -> NotionBlock {
         NotionBlock(type: "paragraph", embed: nil, divider: nil,
                     paragraph: ParagraphValue(rich_text: [NotionRichTextItem(content: text)]))
+    }
+
+    static func paragraph(richText: [NotionRichTextItem]) -> NotionBlock {
+        NotionBlock(type: "paragraph", embed: nil, divider: nil,
+                    paragraph: ParagraphValue(rich_text: richText))
     }
 }

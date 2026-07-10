@@ -34,6 +34,8 @@ final class ConfigService: @unchecked Sendable {
         var keepAudio: Bool = false
         var whisperModelName: String = ""
         var transcriptionMode: String = "standard"
+        // Optional so config.json files written before this field existed still decode
+        var speakerDiarization: Bool? = true
     }
 
     private let configFile = ConfigService.baseDirectory.appendingPathComponent("config.json")
@@ -88,6 +90,13 @@ final class ConfigService: @unchecked Sendable {
     var whisperModelName: String {
         get { lock.withLock { config.whisperModelName } }
         set { lock.withLock { config.whisperModelName = newValue }; save() }
+    }
+
+    // MARK: - Speaker Diarization
+
+    var speakerDiarization: Bool {
+        get { lock.withLock { config.speakerDiarization ?? true } }
+        set { lock.withLock { config.speakerDiarization = newValue }; save() }
     }
 
     // MARK: - Transcription Mode

@@ -15,6 +15,7 @@ let package = Package(
             name: "YoutubeToNotion",
             dependencies: [
                 .product(name: "WhisperKit", package: "argmax-oss-swift"),
+                .product(name: "SpeakerKit", package: "argmax-oss-swift"),
             ],
             path: "YoutubeToNotion",
             resources: [

@@ -88,6 +88,21 @@ struct SettingsView: View {
 
                 Divider()
 
+                // Speaker Diarization
+                Group {
+                    Text("화자 분리")
+                        .font(.headline)
+                    Toggle(isOn: Binding(
+                        get: { ConfigService.shared.speakerDiarization },
+                        set: { ConfigService.shared.speakerDiarization = $0 }
+                    )) {
+                        Text("전사문에 화자 라벨 표시 (인터뷰·대담 영상용, 처리 시간 증가)")
+                    }
+                    .toggleStyle(.switch)
+                }
+
+                Divider()
+
                 NotionSetupGuideView()
 
                 Spacer()

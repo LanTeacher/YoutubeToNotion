@@ -38,7 +38,51 @@ enum NotionBlockBuilder {
             .embed(url: youtubeUrl),
             .divider(),
         ]
-        blocks.append(contentsOf: splitToBlocks(transcript))
+        if transcript.range(of: speakerLabelPattern, options: .regularExpression) != nil {
+            blocks.append(contentsOf: speakerBlocks(transcript))
+        } else {
+            blocks.append(contentsOf: splitToBlocks(transcript))
+        }
+        return blocks
+    }
+
+    // MARK: - Speaker-labeled transcript
+
+    /// Matches the "화자 N: " prefix TranscriptionService emits when diarization is on.
+    private static let speakerLabelPattern = #"(?m)^화자 \d+: "#
+
+    /// One paragraph block per speaker turn, with the "화자 N:" label in bold.
+    /// Turns longer than Notion's 2000-char rich-text limit are split into
+    /// continuation paragraphs (label only on the first).
+    static func speakerBlocks(_ text: String, maxChars: Int = 2000) -> [NotionBlock] {
+        var blocks: [NotionBlock] = []
+        for line in text.components(separatedBy: "\n") where !line.isEmpty {
+            var label: String? = nil
+            var body = line
+            if let range = line.range(of: speakerLabelPattern, options: .regularExpression) {
+                label = String(line[range]).trimmingCharacters(in: .whitespaces)
+                body = String(line[range.upperBound...])
+            }
+
+            var remaining = body
+            var isFirstChunk = true
+            repeat {
+                let chunkEnd = remaining.index(remaining.startIndex,
+                                               offsetBy: min(maxChars, remaining.count))
+                let chunk = String(remaining[..<chunkEnd])
+                remaining = String(remaining[chunkEnd...])
+
+                if isFirstChunk, let label {
+                    blocks.append(.paragraph(richText: [
+                        NotionRichTextItem(content: label + " ", bold: true),
+                        NotionRichTextItem(content: chunk),
+                    ]))
+                } else {
+                    blocks.append(.paragraph(text: chunk))
+                }
+                isFirstChunk = false
+            } while !remaining.isEmpty
+        }
         return blocks
     }
 
