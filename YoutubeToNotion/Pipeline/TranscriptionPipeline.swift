@@ -3,7 +3,7 @@ import Foundation
 /// Runs the full URL → download → transcribe → Notion upload pipeline for a single URL.
 /// Progress is reported via the async stream. Subtitle choice is handled via a continuation
 /// that suspends until the UI resolves it (see SubtitleChoiceRequest).
-final class TranscriptionPipeline {
+final class TranscriptionPipeline: Sendable {
     private let youtube: YouTubeService
     private let transcription: TranscriptionService
     private let config: ConfigService

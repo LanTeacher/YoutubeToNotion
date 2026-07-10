@@ -182,25 +182,19 @@ actor YouTubeService {
             // Accumulate stdout data as it arrives to prevent pipe buffer deadlock.
             // yt-dlp --dump-json can output 500KB+ which exceeds the 64KB pipe buffer,
             // causing the child process to block on write() and never terminate.
-            var outputData = Data()
-            let lock = NSLock()
+            let output = OutputBuffer()
             pipe.fileHandleForReading.readabilityHandler = { handle in
                 let chunk = handle.availableData
                 if !chunk.isEmpty {
-                    lock.lock()
-                    outputData.append(chunk)
-                    lock.unlock()
+                    output.append(chunk)
                 }
             }
 
             process.terminationHandler = { p in
                 pipe.fileHandleForReading.readabilityHandler = nil
                 // Drain any remaining bytes after process exits
-                let tail = pipe.fileHandleForReading.readDataToEndOfFile()
-                lock.lock()
-                outputData.append(tail)
-                let out = String(data: outputData, encoding: .utf8) ?? ""
-                lock.unlock()
+                output.append(pipe.fileHandleForReading.readDataToEndOfFile())
+                let out = output.text()
                 let err = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
                 if p.terminationStatus == 0 {
                     continuation.resume(returning: out)
@@ -276,4 +270,18 @@ actor YouTubeService {
         return URL(fileURLWithPath: "/usr/local/bin/yt-dlp")
     }
 
+}
+
+/// Accumulates pipe output across the @Sendable readability/termination handlers.
+private final class OutputBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+
+    func append(_ chunk: Data) {
+        lock.withLock { data.append(chunk) }
+    }
+
+    func text() -> String {
+        lock.withLock { String(data: data, encoding: .utf8) ?? "" }
+    }
 }

@@ -5,7 +5,9 @@ extension Notification.Name {
 }
 
 /// Manages app configuration. All settings stored in a JSON file under Application Support.
-final class ConfigService {
+/// `config` is guarded by `lock` so the singleton can be read from any actor
+/// (settings UI on the main actor, TranscriptionService actor during transcription).
+final class ConfigService: @unchecked Sendable {
     static let shared = ConfigService()
 
     // MARK: - App Paths
@@ -35,6 +37,7 @@ final class ConfigService {
     }
 
     private let configFile = ConfigService.baseDirectory.appendingPathComponent("config.json")
+    private let lock = NSLock()
     private var config: Config
 
     private init() {
@@ -47,9 +50,10 @@ final class ConfigService {
     }
 
     private func save() {
+        let snapshot = lock.withLock { config }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .prettyPrinted
-        if let data = try? encoder.encode(config) {
+        if let data = try? encoder.encode(snapshot) {
             try? data.write(to: configFile, options: .atomic)
         }
         NotificationCenter.default.post(name: .notionConfigDidChange, object: nil)
@@ -58,39 +62,39 @@ final class ConfigService {
     // MARK: - Notion API Key
 
     var notionApiKey: String {
-        get { config.notionApiKey }
-        set { config.notionApiKey = newValue; save() }
+        get { lock.withLock { config.notionApiKey } }
+        set { lock.withLock { config.notionApiKey = newValue }; save() }
     }
 
     // MARK: - Notion DB
 
     var notionDbUrl: String {
-        get { config.notionDbUrl }
-        set { config.notionDbUrl = newValue; save() }
+        get { lock.withLock { config.notionDbUrl } }
+        set { lock.withLock { config.notionDbUrl = newValue }; save() }
     }
 
     var notionDbId: String {
-        get { config.notionDbId }
-        set { config.notionDbId = newValue; save() }
+        get { lock.withLock { config.notionDbId } }
+        set { lock.withLock { config.notionDbId = newValue }; save() }
     }
 
     var keepAudio: Bool {
-        get { config.keepAudio }
-        set { config.keepAudio = newValue; save() }
+        get { lock.withLock { config.keepAudio } }
+        set { lock.withLock { config.keepAudio = newValue }; save() }
     }
 
     // MARK: - Whisper Model
 
     var whisperModelName: String {
-        get { config.whisperModelName }
-        set { config.whisperModelName = newValue; save() }
+        get { lock.withLock { config.whisperModelName } }
+        set { lock.withLock { config.whisperModelName = newValue }; save() }
     }
 
     // MARK: - Transcription Mode
 
     var transcriptionMode: TranscriptionMode {
-        get { TranscriptionMode(rawValue: config.transcriptionMode) ?? .standard }
-        set { config.transcriptionMode = newValue.rawValue; save() }
+        get { lock.withLock { TranscriptionMode(rawValue: config.transcriptionMode) ?? .standard } }
+        set { lock.withLock { config.transcriptionMode = newValue.rawValue }; save() }
     }
 
     // MARK: - DB ID Extraction
