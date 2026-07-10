@@ -1,0 +1,10 @@
+# Build artifacts
+.build/
+YoutubeToNotion.app/
+*.dmg
+
+# macOS
+.DS_Store
+
+# Local settings
+.claude/settings.local.json

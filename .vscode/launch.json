@@ -1,0 +1,44 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:YoutubeToNotion}",
+            "name": "Debug YoutubeToNotion",
+            "target": "YoutubeToNotion",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug YoutubeToNotion"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:YoutubeToNotion}",
+            "name": "Release YoutubeToNotion",
+            "target": "YoutubeToNotion",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release YoutubeToNotion"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:YoutubeToNotion}",
+            "name": "Debug BenchTool",
+            "target": "BenchTool",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug BenchTool"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:YoutubeToNotion}",
+            "name": "Release BenchTool",
+            "target": "BenchTool",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release BenchTool"
+        }
+    ]
+}
