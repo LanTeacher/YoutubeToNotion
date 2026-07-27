@@ -1,5 +1,7 @@
 # Build artifacts
 .build/
+.build-arm64/
+.build-x86_64/
 YoutubeToNotion.app/
 *.dmg
 

@@ -18,7 +18,9 @@ MOUNT_DIR=$(hdiutil attach "${TEMP_DMG}" | grep -E '/Volumes/' | awk '{print $NF
 echo "마운트 경로: ${MOUNT_DIR}"
 
 echo "앱 복사 중..."
-cp -r "${APP_PATH}" "${MOUNT_DIR}/"
+# ditto는 cp -r과 달리 코드 서명 메타데이터를 보존한다 (cp -r로 복사하면
+# 서명이 깨져서 다른 맥에서 "앱이 손상되었습니다" 에러가 난다)
+ditto "${APP_PATH}" "${MOUNT_DIR}/${APP_NAME}.app"
 
 echo "Applications 심볼릭 링크 생성 중..."
 ln -s /Applications "${MOUNT_DIR}/Applications"
