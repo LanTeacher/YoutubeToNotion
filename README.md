@@ -2,7 +2,7 @@
 
 YouTube 영상을 받아 **기기 안에서** 전사하고, 결과를 Notion 데이터베이스에 정리해 넣는 macOS 앱입니다.
 
-음성 인식은 Apple Silicon의 Neural Engine에서 로컬로 돌아갑니다. 영상 내용이 외부 전사 서비스로 나가지 않고, API 사용료도 없습니다. 네트워크로 나가는 것은 YouTube 다운로드와 Notion 업로드뿐입니다.
+음성 인식은 CoreML로 기기 안에서 돌아갑니다 (CPU·GPU·Neural Engine을 상황에 따라 나눠 씀). 영상 내용이 외부 전사 서비스로 나가지 않고, API 사용료도 없습니다. 네트워크로 나가는 것은 YouTube 다운로드와 Notion 업로드뿐입니다.
 
 ## 무엇을 하나요
 
@@ -25,14 +25,14 @@ URL을 붙여넣으면 나머지는 알아서 진행됩니다.
 
 ## 요구 사항
 
+- **Apple Silicon Mac (M1 이상).** Intel Mac은 지원하지 않습니다
 - macOS 14 (Sonoma) 이상
-- **Apple Silicon 권장.** Intel Mac에서도 실행되지만 Neural Engine이 없어 전사가 매우 느립니다
 - 첫 실행 시 Whisper 모델 다운로드 약 600MB~1GB (기기 RAM에 맞춰 자동으로 크기를 고릅니다 — RAM이 넉넉할수록 더 크고 정확한 모델)
 - Notion 계정 (무료 요금제로도 충분합니다)
 
 ## 설치
 
-[Releases](../../releases)에서 `YoutubeToNotion.dmg`를 받아 앱을 Applications 폴더로 옮기세요.
+[Releases](../../releases)에서 `YoutubeToNotion.dmg`를 받아 여세요. 마운트된 창에서 `YoutubeToNotion.app`을 옆에 있는 `Applications` 아이콘으로 드래그하면 설치됩니다.
 
 ### 첫 실행 시 경고가 뜹니다
 
@@ -92,7 +92,7 @@ cd YoutubeToNotion
 ./build.sh
 ```
 
-`build.sh`는 arm64와 x86_64를 각각 빌드해 유니버설 바이너리로 합치고, `.app` 번들 생성 → ad-hoc 코드 서명 → DMG 생성까지 수행합니다.
+`build.sh`는 arm64로 빌드해 `.app` 번들 생성 → ad-hoc 코드 서명 → DMG 생성까지 수행합니다.
 
 개발 중에는 그냥:
 
@@ -109,7 +109,7 @@ YouTube URL
    │
    ├─ yt-dlp ──────────── 메타데이터 / 자막 / 오디오
    │
-   ├─ WhisperKit ──────── CoreML 로컬 전사 (Neural Engine)
+   ├─ WhisperKit ──────── CoreML 로컬 전사 (CPU/GPU/Neural Engine)
    │   └─ SpeakerKit ──── 화자 분리 (선택)
    │
    └─ Notion API ──────── 페이지 생성 + 전사문 업로드
@@ -133,7 +133,7 @@ YouTube URL
 ## 알려진 한계
 
 - 로그인이 필요한 영상(비공개·연령 제한·멤버십)은 처리할 수 없습니다
-- Intel Mac에서는 전사가 실용적이지 않을 만큼 느립니다
+- Intel Mac은 지원하지 않습니다 (Apple Silicon 전용)
 - 앱이 공증되지 않아 첫 실행에 수동 승인이 필요합니다
 - Notion 속성 이름이 한국어로 고정되어 있습니다
 

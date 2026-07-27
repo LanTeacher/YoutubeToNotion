@@ -7,20 +7,14 @@ DMG_NAME="${APP_NAME}.dmg"
 TEMP_DMG="temp_${DMG_NAME}"
 DMG_SIZE="2g"
 
-# arch별로 scratch 디렉터리를 분리해서 빌드한 뒤 lipo로 합친다.
-# (`swift build --arch arm64 --arch x86_64` 동시 지정은 SwiftPM 버그로 실패함:
-#  "error: duplicate key found: ID(moduleName: ArgmaxCLI ...)")
+# 이 앱은 Apple Silicon 전용입니다 (WhisperKit/SpeakerKit이 Neural Engine을 전제로
+# 동작하며, Intel Mac에서의 실행은 검증된 적이 없습니다). arm64 단일 빌드만 만듭니다.
 SCRATCH_ARM64=".build-arm64"
-SCRATCH_X86=".build-x86_64"
 
-# ── 1. 유니버설 Release 빌드 ────────────────────────────────────────────────
+# ── 1. Release 빌드 ─────────────────────────────────────────────────────────
 echo "==> Release 빌드 중 (arm64)..."
 swift build -c release --product "${APP_NAME}" --arch arm64 --scratch-path "${SCRATCH_ARM64}"
 BIN_ARM64=$(swift build -c release --product "${APP_NAME}" --arch arm64 --scratch-path "${SCRATCH_ARM64}" --show-bin-path)
-
-echo "==> Release 빌드 중 (x86_64)..."
-swift build -c release --product "${APP_NAME}" --arch x86_64 --scratch-path "${SCRATCH_X86}"
-BIN_X86=$(swift build -c release --product "${APP_NAME}" --arch x86_64 --scratch-path "${SCRATCH_X86}" --show-bin-path)
 
 echo "    빌드 완료"
 
@@ -31,14 +25,10 @@ rm -rf "${APP_PATH}"
 mkdir -p "${APP_PATH}/Contents/MacOS"
 mkdir -p "${APP_PATH}/Contents/Resources"
 
-# 두 아키텍처를 하나의 유니버설 바이너리로 결합 (Apple Silicon + 인텔 맥 모두 지원)
-lipo -create \
-    "${BIN_ARM64}/${APP_NAME}" \
-    "${BIN_X86}/${APP_NAME}" \
-    -output "${APP_PATH}/Contents/MacOS/${APP_NAME}"
-echo "    유니버설 바이너리: $(lipo -archs "${APP_PATH}/Contents/MacOS/${APP_NAME}")"
+cp "${BIN_ARM64}/${APP_NAME}" "${APP_PATH}/Contents/MacOS/${APP_NAME}"
+echo "    아키텍처: $(lipo -archs "${APP_PATH}/Contents/MacOS/${APP_NAME}")"
 
-# 리소스 번들 복사 (yt-dlp 등) — arch 무관하므로 arm64 빌드 것을 사용
+# 리소스 번들 복사 (yt-dlp 등)
 BUNDLE_SRC="${BIN_ARM64}/${APP_NAME}_${APP_NAME}.bundle"
 if [ -d "${BUNDLE_SRC}" ]; then
     cp -r "${BUNDLE_SRC}" "${APP_PATH}/Contents/Resources/"
@@ -147,7 +137,7 @@ YoutubeToNotion 설치 방법
 4. 첫 실행 시 음성 인식 모델(약 600MB~1GB)을 자동으로 내려받습니다.
    와이파이 환경에서 완료될 때까지 기다려 주세요.
 
-요구 사항: macOS 14 이상 (Apple Silicon / 인텔 맥 모두 지원)
+요구 사항: Apple Silicon Mac (M1 이상), macOS 14 이상
 TXT
 
 # ── 5. DMG 생성 ─────────────────────────────────────────────────────────────
