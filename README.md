@@ -4,6 +4,12 @@ YouTube 영상을 받아 **기기 안에서** 전사하고, 결과를 Notion 데
 
 음성 인식은 CoreML로 기기 안에서 돌아갑니다 (CPU·GPU·Neural Engine을 상황에 따라 나눠 씀). 영상 내용이 외부 전사 서비스로 나가지 않고, API 사용료도 없습니다. 네트워크로 나가는 것은 YouTube 다운로드와 Notion 업로드뿐입니다.
 
+<p align="center">
+  <img src="docs/screenshot-transcribe.png" width="380" alt="전사 화면 — YouTube URL 입력">
+  &nbsp;
+  <img src="docs/screenshot-settings.png" width="380" alt="설정 화면 — Notion 연결 및 전사 옵션">
+</p>
+
 ## 무엇을 하나요
 
 URL을 붙여넣으면 나머지는 알아서 진행됩니다.
