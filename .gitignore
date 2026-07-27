@@ -1,11 +1,22 @@
 # Build artifacts
 .build/
 .build-arm64/
+.swiftpm/
 YoutubeToNotion.app/
 *.dmg
 
+# Editor / IDE
+.vscode/
+.idea/
+xcuserdata/
+*.xcuserstate
+
+# Agent / local tooling
+.claude/
+
 # macOS
 .DS_Store
+**/.DS_Store
 
 # Local settings
-.claude/settings.local.json
+*.local.json
