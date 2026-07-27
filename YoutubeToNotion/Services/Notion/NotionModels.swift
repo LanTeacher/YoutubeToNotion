@@ -112,6 +112,21 @@ struct NotionUpdateCompleteBody: Encodable {
     }
 }
 
+// MARK: - Database Schema (validation)
+
+struct NotionDatabaseSchema: Decodable {
+    let properties: [String: SchemaProperty]
+
+    struct SchemaProperty: Decodable {
+        let type: String
+    }
+}
+
+struct NotionAPIErrorResponse: Decodable {
+    let code: String?
+    let message: String?
+}
+
 // MARK: - Response
 
 struct NotionQueryResponse: Decodable {

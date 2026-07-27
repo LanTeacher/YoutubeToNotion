@@ -36,6 +36,8 @@ final class ConfigService: @unchecked Sendable {
         var transcriptionMode: String = "standard"
         // Optional so config.json files written before this field existed still decode
         var speakerDiarization: Bool? = true
+        var ytdlpBundledStamp: String? = nil
+        var ytdlpLastUpdateCheck: Double? = nil
     }
 
     private let configFile = ConfigService.baseDirectory.appendingPathComponent("config.json")
@@ -97,6 +99,20 @@ final class ConfigService: @unchecked Sendable {
     var speakerDiarization: Bool {
         get { lock.withLock { config.speakerDiarization ?? true } }
         set { lock.withLock { config.speakerDiarization = newValue }; save() }
+    }
+
+    // MARK: - yt-dlp Working Copy
+
+    /// Identifies the bundled yt-dlp the working copy was cloned from, so an app
+    /// update that ships a new binary replaces the stale working copy.
+    var ytdlpBundledStamp: String {
+        get { lock.withLock { config.ytdlpBundledStamp ?? "" } }
+        set { lock.withLock { config.ytdlpBundledStamp = newValue }; save() }
+    }
+
+    var ytdlpLastUpdateCheck: Double {
+        get { lock.withLock { config.ytdlpLastUpdateCheck ?? 0 } }
+        set { lock.withLock { config.ytdlpLastUpdateCheck = newValue }; save() }
     }
 
     // MARK: - Transcription Mode

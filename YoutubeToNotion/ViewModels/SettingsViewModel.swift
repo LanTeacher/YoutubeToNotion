@@ -44,11 +44,10 @@ final class SettingsViewModel: ObservableObject {
                 try? await Task.sleep(for: .seconds(2))
                 savedMessage = ""
             case .failure(let error):
+                // Left on screen until the next attempt — a property checklist is
+                // something the user reads while fixing their Notion database.
                 saveError = true
                 savedMessage = error.localizedDescription
-                try? await Task.sleep(for: .seconds(4))
-                savedMessage = ""
-                saveError = false
             }
         }
     }

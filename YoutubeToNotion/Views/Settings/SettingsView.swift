@@ -29,16 +29,20 @@ struct SettingsView: View {
                     }
                 }
 
-                // Save button
-                HStack(alignment: .top) {
+                // Save button — the message sits below it, since a schema problem
+                // lists one line per property and needs the full width.
+                VStack(alignment: .leading, spacing: 8) {
                     Button("저장") { vm.save() }
                         .buttonStyle(.borderedProminent)
                         .disabled(!vm.canSave)
                     if !vm.savedMessage.isEmpty {
                         Text(vm.savedMessage)
+                            .font(vm.saveError ? .callout : .body)
                             .foregroundStyle(vm.saveError ? .red : (vm.isValidating ? .secondary : .green))
+                            .textSelection(.enabled)
                             .transition(.opacity)
                             .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .animation(.easeInOut, value: vm.savedMessage)

@@ -26,6 +26,10 @@ struct YoutubeToNotionApp: App {
                 )
             }
             .task {
+                // Detached so a slow yt-dlp update never delays model loading.
+                Task.detached(priority: .background) {
+                    await YtdlpBinary.updateIfNeeded()
+                }
                 await appEnv.modelManager.checkOnStartup()
             }
         }

@@ -51,7 +51,7 @@ actor YouTubeService {
     private static let retryDelay: UInt64 = 5_000_000_000 // 5 seconds in nanoseconds
 
     init() {
-        ytdlpURL = Self.resolveYtdlpURL()
+        ytdlpURL = YtdlpBinary.resolve()
     }
 
     // MARK: - Fetch Metadata
@@ -250,30 +250,10 @@ actor YouTubeService {
         return ""
     }
 
-    // MARK: - Binary Resolution
-
-    private static func resolveYtdlpURL() -> URL {
-        // 1. Main bundle resources (Contents/Resources/Binaries/yt-dlp)
-        if let url = Bundle.main.url(forResource: "yt-dlp", withExtension: nil, subdirectory: "Binaries") {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-            return url
-        }
-        // 2. SPM resource bundle (Contents/Resources/YoutubeToNotion_YoutubeToNotion.bundle/Binaries/yt-dlp)
-        if let url = Bundle.module.url(forResource: "yt-dlp", withExtension: nil, subdirectory: "Binaries") {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-            return url
-        }
-        // 3. System fallback
-        for path in ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp"] {
-            if FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
-        }
-        return URL(fileURLWithPath: "/usr/local/bin/yt-dlp")
-    }
-
 }
 
 /// Accumulates pipe output across the @Sendable readability/termination handlers.
-private final class OutputBuffer: @unchecked Sendable {
+final class OutputBuffer: @unchecked Sendable {
     private let lock = NSLock()
     private var data = Data()
 
