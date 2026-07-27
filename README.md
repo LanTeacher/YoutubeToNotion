@@ -1,0 +1,152 @@
+# YoutubeToNotion
+
+YouTube 영상을 받아 **기기 안에서** 전사하고, 결과를 Notion 데이터베이스에 정리해 넣는 macOS 앱입니다.
+
+음성 인식은 Apple Silicon의 Neural Engine에서 로컬로 돌아갑니다. 영상 내용이 외부 전사 서비스로 나가지 않고, API 사용료도 없습니다. 네트워크로 나가는 것은 YouTube 다운로드와 Notion 업로드뿐입니다.
+
+## 무엇을 하나요
+
+URL을 붙여넣으면 나머지는 알아서 진행됩니다.
+
+1. **메타데이터 조회** — 제목, 업로드 날짜, 자막 유무
+2. **중복 확인** — 같은 영상이 이미 DB에 있으면 알려줍니다
+3. **자막 우선 사용** — 크리에이터가 직접 올린 자막(자동 생성 자막 제외)이 해당 언어로 있으면, 전사 대신 그걸 쓸지 물어봅니다 (훨씬 빠릅니다)
+4. **오디오 다운로드 → 전사** — Whisper 모델로 로컬 처리 (다국어 지원)
+5. **Notion 업로드** — 영상 임베드 + 전사문, 진행 상태를 속성에 기록
+
+여러 URL을 한 줄에 하나씩 붙여넣으면 큐에 쌓여 순서대로 처리됩니다. 전사가 진행되는 동안 연결된 Notion DB의 `상태` 속성이 `대기 → 다운로드 → 전사 → 완료`(실패 시 `실패`) 순으로 자동으로 바뀝니다.
+
+### 그 외
+
+- **화자 분리** — 인터뷰·대담 영상에서 `화자 1:`, `화자 2:` 라벨을 붙입니다 (설정에서 끌 수 있음)
+- **환각 필터** — Whisper가 무음 구간에서 만들어내는 반복·환각 문장을 걸러냅니다
+- **모델 자동 선택** — 기기 RAM에 맞는 Whisper 모델을 추천해 내려받습니다
+- **yt-dlp 자동 업데이트** — YouTube 변경으로 다운로드가 깨지지 않도록 하루 한 번 갱신합니다
+
+## 요구 사항
+
+- macOS 14 (Sonoma) 이상
+- **Apple Silicon 권장.** Intel Mac에서도 실행되지만 Neural Engine이 없어 전사가 매우 느립니다
+- 첫 실행 시 Whisper 모델 다운로드 약 600MB~1GB (기기 RAM에 맞춰 자동으로 크기를 고릅니다 — RAM이 넉넉할수록 더 크고 정확한 모델)
+- Notion 계정 (무료 요금제로도 충분합니다)
+
+## 설치
+
+[Releases](../../releases)에서 `YoutubeToNotion.dmg`를 받아 앱을 Applications 폴더로 옮기세요.
+
+### 첫 실행 시 경고가 뜹니다
+
+이 앱은 **Apple 공증(notarization)을 받지 않았습니다.** 유료 Apple Developer 계정이 필요해서입니다. 그래서 처음 열 때 "확인되지 않은 개발자" 또는 "Apple이 악성 소프트웨어를 검사할 수 없습니다" 경고가 나옵니다.
+
+여는 방법:
+
+1. 앱을 한 번 실행해 경고가 뜨면 닫습니다
+2. **시스템 설정 → 개인정보 보호 및 보안**으로 가서 아래로 스크롤
+3. "YoutubeToNotion을(를) 차단했습니다" 옆의 **[확인 없이 열기]** 클릭
+4. 다시 실행하고 [열기] — 이후로는 그냥 열립니다
+
+macOS 14 이하에서는 앱 우클릭 → [열기] → [열기] 로도 됩니다.
+
+경고가 찜찜하다면 [소스에서 직접 빌드](#소스에서-빌드)하셔도 됩니다.
+
+## Notion 설정
+
+### 1. 통합(Integration) 만들기
+
+1. [notion.so/my-integrations](https://www.notion.so/my-integrations)에서 **New integration** 생성
+2. 발급된 **Internal Integration Secret** (`ntn_` 으로 시작) 복사
+
+### 2. 데이터베이스 만들기
+
+Notion에서 새 데이터베이스를 만들고 **속성 이름과 타입을 아래와 정확히** 맞춰주세요. 띄어쓰기까지 일치해야 합니다.
+
+| 속성 이름 | 타입 |
+|---|---|
+| `이름` | 제목 (Title) |
+| `URL` | URL |
+| `업로드 날짜` | 날짜 (Date) |
+| `상태` | 선택 (Select) |
+| `결과` | 텍스트 (Text) |
+
+> **`상태`는 반드시 "선택(Select)" 타입이어야 합니다.** Notion 기본 템플릿이 쓰는 "상태(Status)" 타입은 API로 값을 쓸 수 없습니다. 선택 항목(`대기`, `다운로드`, `전사`, `완료`, `실패`)은 앱이 알아서 만들므로 미리 추가하지 않아도 됩니다.
+
+속성이 맞지 않으면 앱 설정 화면에서 **어떤 속성이 왜 문제인지** 짚어줍니다.
+
+### 3. 통합을 데이터베이스에 연결
+
+DB 페이지 우측 상단 **··· → 연결 → 만든 통합 선택**.
+
+이 단계를 빠뜨리면 Notion이 "데이터베이스 없음(404)"으로 응답합니다. 가장 흔한 설정 실수입니다.
+
+### 4. 앱에 입력
+
+설정 화면에 통합 시크릿과 DB URL을 넣고 저장하면 연결과 속성을 함께 검사합니다. 이 정보는 로컬에만 저장되고 최초 1회만 입력하면 됩니다.
+
+Notion 무료 요금제로도 전체 기능을 그대로 사용할 수 있습니다.
+
+## 소스에서 빌드
+
+```bash
+git clone https://github.com/LanTeacher/YoutubeToNotion.git
+cd YoutubeToNotion
+./build.sh
+```
+
+`build.sh`는 arm64와 x86_64를 각각 빌드해 유니버설 바이너리로 합치고, `.app` 번들 생성 → ad-hoc 코드 서명 → DMG 생성까지 수행합니다.
+
+개발 중에는 그냥:
+
+```bash
+swift run YoutubeToNotion
+```
+
+Swift 6.0 이상(Xcode 16+)이 필요합니다.
+
+## 동작 방식
+
+```
+YouTube URL
+   │
+   ├─ yt-dlp ──────────── 메타데이터 / 자막 / 오디오
+   │
+   ├─ WhisperKit ──────── CoreML 로컬 전사 (Neural Engine)
+   │   └─ SpeakerKit ──── 화자 분리 (선택)
+   │
+   └─ Notion API ──────── 페이지 생성 + 전사문 업로드
+```
+
+| 구성 | 위치 |
+|---|---|
+| 설정 파일 | `~/Library/Application Support/YoutubeToNotion/config.json` |
+| Whisper 모델 | `~/Library/Application Support/YoutubeToNotion/models/` |
+| yt-dlp 작업 복사본 | `~/Library/Application Support/YoutubeToNotion/bin/yt-dlp` |
+
+앱을 지우려면 `/Applications/YoutubeToNotion.app`과 위 폴더를 삭제하면 됩니다.
+
+### 개인정보
+
+- 오디오와 전사문은 기기를 벗어나지 않습니다. 전사는 전부 로컬 CoreML로 처리됩니다
+- Notion 통합 시크릿과 DB 정보는 **오직 위 `config.json`에만, 오직 로컬에만** 저장됩니다. 이 앱이든 다른 어떤 서버로든 전송되지 않으며, 설정 화면에 입력하는 시점 딱 한 번만 저장됩니다
+  - 다만 이 파일은 macOS Keychain이 아니라 **평문 텍스트**로 저장되므로, 이 파일 자체나 이 파일이 포함된 백업(Time Machine 등)을 다른 사람과 공유하지는 마세요
+- 앱이 통신하는 곳: YouTube(yt-dlp), Hugging Face(모델 다운로드), GitHub(yt-dlp 업데이트), Notion API. 그 외 분석·telemetry 수집은 없습니다
+
+## 알려진 한계
+
+- 로그인이 필요한 영상(비공개·연령 제한·멤버십)은 처리할 수 없습니다
+- Intel Mac에서는 전사가 실용적이지 않을 만큼 느립니다
+- 앱이 공증되지 않아 첫 실행에 수동 승인이 필요합니다
+- Notion 속성 이름이 한국어로 고정되어 있습니다
+
+## 포함된 소프트웨어
+
+| 프로젝트 | 라이선스 | 용도 |
+|---|---|---|
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Unlicense | YouTube 다운로드 (바이너리 번들 포함) |
+| [argmax-oss-swift](https://github.com/argmaxinc/argmax-oss-swift) (WhisperKit, SpeakerKit) | MIT | 로컬 전사 및 화자 분리 |
+| [OpenAI Whisper](https://github.com/openai/whisper) 모델 (CoreML 변환본) | MIT | 음성 인식 모델 |
+
+`YoutubeToNotion/Resources/Binaries/yt-dlp`는 [yt-dlp 공식 릴리스](https://github.com/yt-dlp/yt-dlp/releases)의 `yt-dlp_macos` 유니버설 빌드입니다. 앱은 이 번들본을 Application Support로 복사한 뒤 그 복사본만 자체 업데이트합니다 — 번들 안의 파일을 고치면 앱 코드 서명이 깨지기 때문입니다.
+
+## 라이선스
+
+[MIT](LICENSE)
