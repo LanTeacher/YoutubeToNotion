@@ -40,13 +40,28 @@ enum YtdlpBinary {
         return URL(fileURLWithPath: "/usr/local/bin/yt-dlp")
     }
 
+    /// Deliberately does NOT use `Bundle.module`. SwiftPM's generated accessor looks
+    /// for the resource bundle next to the .app itself (not in Contents/Resources)
+    /// and otherwise falls back to the build directory of the machine that compiled
+    /// it — a path that only exists here. On anyone else's Mac both lookups fail and
+    /// the accessor calls `fatalError`, killing the app on launch. So the bundled
+    /// binary is located by hand, and a miss is a nil rather than a crash.
     private static var bundledURL: URL? {
-        // 1. Main bundle resources (Contents/Resources/Binaries/yt-dlp)
-        if let url = Bundle.main.url(forResource: "yt-dlp", withExtension: nil, subdirectory: "Binaries") {
-            return url
+        let fm = FileManager.default
+        var candidates: [URL] = []
+
+        // 1. Shipped layout: Contents/Resources/Binaries/yt-dlp
+        if let resources = Bundle.main.resourceURL {
+            candidates.append(resources.appendingPathComponent("Binaries/yt-dlp"))
+            // 2. SPM resource bundle, should it ever be copied there as a whole
+            candidates.append(resources.appendingPathComponent(
+                "YoutubeToNotion_YoutubeToNotion.bundle/Binaries/yt-dlp"))
         }
-        // 2. SPM resource bundle (…/YoutubeToNotion_YoutubeToNotion.bundle/Binaries/yt-dlp)
-        return Bundle.module.url(forResource: "yt-dlp", withExtension: nil, subdirectory: "Binaries")
+        // 3. `swift run` during development: the bundle sits next to the executable
+        candidates.append(Bundle.main.bundleURL.appendingPathComponent(
+            "YoutubeToNotion_YoutubeToNotion.bundle/Binaries/yt-dlp"))
+
+        return candidates.first { fm.fileExists(atPath: $0.path) }
     }
 
     /// Clones the bundled binary into Application Support when it is missing, or

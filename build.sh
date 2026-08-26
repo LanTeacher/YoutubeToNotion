@@ -28,11 +28,19 @@ mkdir -p "${APP_PATH}/Contents/Resources"
 cp "${BIN_ARM64}/${APP_NAME}" "${APP_PATH}/Contents/MacOS/${APP_NAME}"
 echo "    아키텍처: $(lipo -archs "${APP_PATH}/Contents/MacOS/${APP_NAME}")"
 
-# 리소스 번들 복사 (yt-dlp 등)
+# 리소스 복사 (yt-dlp 등)
+# SPM 리소스 번들을 통째로 넣으면 안 된다. SwiftPM이 만들어 주는 Bundle.module
+# 접근자는 .app 루트 옆(Contents/Resources가 아니라)에서 번들을 찾고, 못 찾으면
+# 빌드한 사람 맥의 절대 경로로 폴백한 뒤 fatalError를 낸다. 다른 사람 맥에서
+# 실행 즉시 크래시하는 원인이었다. 그래서 내용물만 Contents/Resources 아래로
+# 펼쳐 두고, 앱은 Bundle.main 경로로 직접 찾는다.
 BUNDLE_SRC="${BIN_ARM64}/${APP_NAME}_${APP_NAME}.bundle"
-if [ -d "${BUNDLE_SRC}" ]; then
-    cp -r "${BUNDLE_SRC}" "${APP_PATH}/Contents/Resources/"
-    chmod 755 "${APP_PATH}/Contents/Resources/${APP_NAME}_${APP_NAME}.bundle/Binaries/yt-dlp"
+if [ -d "${BUNDLE_SRC}/Binaries" ]; then
+    cp -r "${BUNDLE_SRC}/Binaries" "${APP_PATH}/Contents/Resources/"
+    chmod 755 "${APP_PATH}/Contents/Resources/Binaries/yt-dlp"
+else
+    echo "    !! yt-dlp 리소스를 찾을 수 없습니다: ${BUNDLE_SRC}/Binaries" >&2
+    exit 1
 fi
 
 # Info.plist
@@ -99,9 +107,7 @@ echo "==> 코드 서명 중 (ad-hoc)..."
 xattr -cr "${APP_PATH}"
 
 # 중첩된 실행 파일(yt-dlp)을 먼저 서명한 뒤 마지막에 .app 전체를 서명한다.
-# SPM 리소스 번들 자체는 Info.plist가 없어 번들로는 서명할 수 없고,
-# .app 서명이 일반 리소스로 봉인하므로 그대로 두면 된다.
-YTDLP="${APP_PATH}/Contents/Resources/${APP_NAME}_${APP_NAME}.bundle/Binaries/yt-dlp"
+YTDLP="${APP_PATH}/Contents/Resources/Binaries/yt-dlp"
 if [ -f "${YTDLP}" ]; then
     codesign --force --sign - --timestamp=none "${YTDLP}"
 fi
