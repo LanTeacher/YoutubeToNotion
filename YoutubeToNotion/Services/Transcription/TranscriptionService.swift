@@ -102,7 +102,21 @@ actor TranscriptionService {
             options.wordTimestamps = true
         }
 
-        let results = try await pipe.transcribe(audioPath: audioPath.path, decodeOptions: options)
+        // Stream the file from disk in bounded-memory chunks instead of decoding the
+        // whole thing into RAM first — a 3-hour video drops peak memory by 70%+.
+        // Only for the .vad path: incremental loading always cuts chunks at VAD
+        // boundaries, so the transcript is identical there, whereas the unchunked
+        // quality mode would silently start behaving like .vad. WhisperKit intends
+        // to make this the default in a future major version.
+        let audioInputOptions = options.chunkingStrategy == .vad
+            ? AudioInputOptions(audioLoadingMode: .incremental)
+            : nil
+
+        let results = try await pipe.transcribe(
+            audioPath: audioPath.path,
+            audioInputOptions: audioInputOptions,
+            decodeOptions: options
+        )
 
         guard !results.isEmpty else {
             return TranscriptOutput(text: "", language: "unknown")
