@@ -15,16 +15,6 @@ struct YoutubeToNotionApp: App {
                     ModelDownloadView(modelManager: appEnv.modelManager)
                 }
             }
-            .sheet(item: Binding(
-                get: { appEnv.modelManager.updateAvailable.map { UpdateToken(version: $0) } },
-                set: { _ in }
-            )) { token in
-                ModelUpdateAlert(
-                    version: token.version,
-                    onUpdate: { Task { await appEnv.modelManager.updateModel() } },
-                    onDismiss: { appEnv.modelManager.updateAvailable = nil }
-                )
-            }
             .task {
                 // Detached so a slow yt-dlp update never delays model loading.
                 Task.detached(priority: .background) {
@@ -33,8 +23,9 @@ struct YoutubeToNotionApp: App {
                 await appEnv.modelManager.checkOnStartup()
             }
         }
-        .defaultSize(width: 480, height: 600)
+        .defaultSize(width: 560, height: 640)
         .windowResizability(.contentMinSize)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             CommandGroup(replacing: .newItem) {}  // disable Cmd+N
         }
@@ -44,7 +35,7 @@ struct YoutubeToNotionApp: App {
 class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let window = NSApplication.shared.windows.first {
-            let size = NSSize(width: 480, height: 600)
+            let size = NSSize(width: 560, height: 640)
             window.setContentSize(size)
             window.center()
         }
@@ -53,9 +44,4 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return true
     }
-}
-
-private struct UpdateToken: Identifiable {
-    let id = UUID()
-    let version: String
 }

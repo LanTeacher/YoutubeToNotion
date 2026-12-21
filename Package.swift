@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
@@ -6,16 +6,16 @@ let package = Package(
     platforms: [.macOS(.v14)],
     dependencies: [
         .package(
-            url: "https://github.com/argmaxinc/argmax-oss-swift",
-            from: "1.0.0"
+            url: "https://github.com/FluidInference/FluidAudio",
+            revision: "f63d74fb7df5985c618027ec70517c94623eda07",
+            traits: ["Diarizer"]
         ),
     ],
     targets: [
         .executableTarget(
             name: "YoutubeToNotion",
             dependencies: [
-                .product(name: "WhisperKit", package: "argmax-oss-swift"),
-                .product(name: "SpeakerKit", package: "argmax-oss-swift"),
+                .product(name: "FluidAudio", package: "FluidAudio"),
             ],
             path: "YoutubeToNotion",
             resources: [
@@ -23,9 +23,16 @@ let package = Package(
             ]
         ),
         .executableTarget(
+            name: "OfflineProbe",
+            dependencies: [
+                .product(name: "FluidAudio", package: "FluidAudio"),
+            ],
+            path: "OfflineProbe"
+        ),
+        .executableTarget(
             name: "BenchTool",
             dependencies: [
-                .product(name: "WhisperKit", package: "argmax-oss-swift"),
+                .product(name: "FluidAudio", package: "FluidAudio"),
             ],
             path: "BenchTool"
         ),

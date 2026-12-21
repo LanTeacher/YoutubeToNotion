@@ -17,23 +17,24 @@ URL을 붙여넣으면 나머지는 알아서 진행됩니다.
 1. **메타데이터 조회** — 제목, 업로드 날짜, 자막 유무
 2. **중복 확인** — 같은 영상이 이미 DB에 있으면 알려줍니다
 3. **자막 우선 사용** — 크리에이터가 직접 올린 자막(자동 생성 자막 제외)이 해당 언어로 있으면, 전사 대신 그걸 쓸지 물어봅니다 (훨씬 빠릅니다)
-4. **오디오 다운로드 → 전사** — Whisper 모델로 로컬 처리 (다국어 지원)
+4. **오디오 다운로드 → 전사** — Cohere Transcribe 2 모델로 로컬 처리 (한국어·영어·일본어·중국어 등 14개 주요 언어 지원)
 5. **Notion 업로드** — 영상 임베드 + 전사문, 진행 상태를 속성에 기록
 
 여러 URL을 한 줄에 하나씩 붙여넣으면 큐에 쌓여 순서대로 처리됩니다. 전사가 진행되는 동안 연결된 Notion DB의 `상태` 속성이 `대기 → 다운로드 → 전사 → 완료`(실패 시 `실패`) 순으로 자동으로 바뀝니다.
 
 ### 그 외
 
-- **화자 분리** — 인터뷰·대담 영상에서 `화자 1:`, `화자 2:` 라벨을 붙입니다 (설정에서 끌 수 있음)
-- **환각 필터** — Whisper가 무음 구간에서 만들어내는 반복·환각 문장을 걸러냅니다
-- **모델 자동 선택** — 기기 RAM에 맞는 Whisper 모델을 추천해 내려받습니다
+- **화자 분리** — 인터뷰·대담 영상에서 NVIDIA Nemotron 3 Diarization(최대 8명)으로 `화자 1:`, `화자 2:` 라벨을 붙입니다 (설정에서 끌 수 있음)
+- **전사 모드 정돈** — `기본` 모드에서는 추임새와 반복을 자동으로 정돈하고, `품질 우선` 모드에서는 원문 그대로 전사합니다
+- **모델 자동 선택** — 기기 RAM에 맞춰 8GB Mac에는 Nano(약 0.6GB), 16GB+ Mac에는 고품질 2B(약 4.5GB) 구성을 자동으로 내려받습니다
 - **yt-dlp 자동 업데이트** — YouTube 변경으로 다운로드가 깨지지 않도록 하루 한 번 갱신합니다
 
 ## 요구 사항
 
 - **Apple Silicon Mac (M1 이상).** Intel Mac은 지원하지 않습니다
 - macOS 14 (Sonoma) 이상
-- 첫 실행 시 Whisper 모델 다운로드 약 600MB~1GB (기기 RAM에 맞춰 자동으로 크기를 고릅니다 — RAM이 넉넉할수록 더 크고 정확한 모델)
+- 첫 실행 시 AI 모델 다운로드 약 0.6GB-4.5GB (8GB RAM은 Cohere Transcribe 2 Nano, 16GB+ RAM은 Cohere Transcribe 2 + Nemotron 3 Diarization 자동 적용)
+- 한국어·영어·일본어·중국어·베트남어·아랍어 및 주요 유럽어(스페인어·프랑스어·독일어·이탈리아어·포르투갈어·네덜란드어·폴란드어·그리스어) 등 14개 언어 음성 전사 지원 (그 외 언어 영상은 크리에이터 자막 추출로 처리 가능)
 - Notion 계정 (무료 요금제로도 충분합니다)
 
 ## 설치
@@ -139,18 +140,18 @@ Swift 6.0 이상(Xcode 16+)이 필요합니다.
 ```
 YouTube URL
    │
-   ├─ yt-dlp ──────────── 메타데이터 / 자막 / 오디오
+   ├─ yt-dlp ──────────────────── 메타데이터 / 자막 / 오디오
    │
-   ├─ WhisperKit ──────── CoreML 로컬 전사 (CPU/GPU/Neural Engine)
-   │   └─ SpeakerKit ──── 화자 분리 (선택)
+   ├─ Cohere Transcribe 2 ─────── CoreML 로컬 전사 (FluidAudio · CPU/GPU/Neural Engine)
+   │   └─ Nemotron 3 Diarization ── 화자 분리 (선택, 최대 8명)
    │
-   └─ Notion API ──────── 페이지 생성 + 전사문 업로드
+   └─ Notion API ──────────────── 페이지 생성 + 전사문 업로드
 ```
 
 | 구성 | 위치 |
 |---|---|
 | 설정 파일 | `~/Library/Application Support/YoutubeToNotion/config.json` |
-| Whisper 모델 | `~/Library/Application Support/YoutubeToNotion/models/` |
+| AI 모델 (Cohere / Nemotron 3) | `~/Library/Application Support/YoutubeToNotion/models/` |
 | yt-dlp 작업 복사본 | `~/Library/Application Support/YoutubeToNotion/bin/yt-dlp` |
 
 앱을 지우려면 `/Applications/YoutubeToNotion.app`과 위 폴더를 삭제하면 됩니다.
@@ -174,8 +175,9 @@ YouTube URL
 | 프로젝트 | 라이선스 | 용도 |
 |---|---|---|
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Unlicense | YouTube 다운로드 (바이너리 번들 포함) |
-| [argmax-oss-swift](https://github.com/argmaxinc/argmax-oss-swift) (WhisperKit, SpeakerKit) | MIT | 로컬 전사 및 화자 분리 |
-| [OpenAI Whisper](https://github.com/openai/whisper) 모델 (CoreML 변환본) | MIT | 음성 인식 모델 |
+| [FluidAudio](https://github.com/FluidInference/FluidAudio) | MIT | CoreML 로컬 전사 및 화자 분리 SDK |
+| [Cohere Transcribe 2 / 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (CoreML 변환본) | Apache 2.0 | 음성 인식 모델 |
+| [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) (CoreML 변환본) | OpenMDW-1.1 | 화자 분리 모델 |
 
 `YoutubeToNotion/Resources/Binaries/yt-dlp`는 [yt-dlp 공식 릴리스](https://github.com/yt-dlp/yt-dlp/releases)의 `yt-dlp_macos` 유니버설 빌드입니다. 앱은 이 번들본을 Application Support로 복사한 뒤 그 복사본만 자체 업데이트합니다 — 번들 안의 파일을 고치면 앱 코드 서명이 깨지기 때문입니다.
 

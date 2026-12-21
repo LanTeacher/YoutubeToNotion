@@ -1,77 +1,71 @@
 import SwiftUI
+import AppKit
 
 struct ContentView: View {
     @EnvironmentObject var appEnv: AppEnvironment
     @State private var selectedTab: Int = 0
-    @State private var hoveringTranscription = false
+    @State private var showConfigHint = false
+    @State private var hintTask: Task<Void, Never>? = nil
 
     var body: some View {
         ZStack(alignment: .top) {
-            VStack(spacing: 0) {
-                tabBar
-                Divider()
-                content
-            }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor))
 
-            // 힌트 레이어 — 탭바 바로 아래에 떠있는 형태
-            if hoveringTranscription && !appEnv.isNotionConfigured {
-                Text("노션 설정을 완료해주세요")
-                    .font(.callout)
+            if showConfigHint && !appEnv.isNotionConfigured {
+                Label("노션 설정을 완료해주세요", systemImage: "exclamationmark.circle")
+                    .font(.callout.weight(.medium))
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                    .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
-                    .padding(.top, 46)
-                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                    .padding(.vertical, 8)
+                    .adaptiveFloatingToastSurface()
+                    .padding(.top, 12)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                     .zIndex(1)
             }
         }
-        .frame(minWidth: 480, minHeight: 500)
-        .animation(.easeInOut(duration: 0.15), value: hoveringTranscription)
+        .frame(minWidth: 520, minHeight: 540)
+        .animation(.easeInOut(duration: 0.2), value: showConfigHint)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                ToolbarTabSegmentedControl(selection: tabSelectionBinding)
+            }
+        }
         .onAppear {
             selectedTab = appEnv.isNotionConfigured ? 0 : 1
         }
         .onChange(of: appEnv.isNotionConfigured) { _, isConfigured in
-            if !isConfigured { selectedTab = 1 }
+            if isConfigured {
+                hintTask?.cancel()
+                showConfigHint = false
+            } else {
+                selectedTab = 1
+            }
         }
     }
 
-    // MARK: - Tab Bar
+    // MARK: - Bindings & Helpers
 
-    private var tabBar: some View {
-        HStack(spacing: 2) {
-            tabButton("전사", systemImage: "waveform", tag: 0)
-            tabButton("설정", systemImage: "gear", tag: 1)
-        }
-        .padding(3)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .padding(.vertical, 8)
+    private var tabSelectionBinding: Binding<Int> {
+        Binding(
+            get: { selectedTab },
+            set: { newValue in
+                if newValue == 0 && !appEnv.isNotionConfigured {
+                    triggerConfigHint()
+                } else {
+                    selectedTab = newValue
+                }
+            }
+        )
     }
 
-    @ViewBuilder
-    private func tabButton(_ label: String, systemImage: String, tag: Int) -> some View {
-        let isSelected = selectedTab == tag
-        let isDisabled = tag == 0 && !appEnv.isNotionConfigured
-
-        Button {
-            if !isDisabled { selectedTab = tag }
-        } label: {
-            Label(label, systemImage: systemImage)
-                .font(.subheadline)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 5)
-                .background(
-                    isSelected
-                        ? Color(nsColor: .windowBackgroundColor)
-                        : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 6)
-                )
-                .foregroundStyle(isDisabled ? .tertiary : (isSelected ? .primary : .secondary))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            if tag == 0 { hoveringTranscription = hovering }
+    private func triggerConfigHint() {
+        hintTask?.cancel()
+        showConfigHint = true
+        hintTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            showConfigHint = false
         }
     }
 
@@ -83,6 +77,64 @@ struct ContentView: View {
             TranscriptionView(vm: appEnv.transcriptionVM)
         } else {
             SettingsView()
+        }
+    }
+}
+
+// MARK: - Toolbar Segmented Control (Icon + Label)
+
+private struct ToolbarTabSegmentedControl: NSViewRepresentable {
+    @Binding var selection: Int
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(selection: $selection)
+    }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl()
+        control.segmentCount = 2
+        control.trackingMode = .selectOne
+        control.segmentStyle = .automatic
+        control.target = context.coordinator
+        control.action = #selector(Coordinator.segmentChanged(_:))
+
+        configureSegment(control, index: 0, title: "전사", symbol: "waveform")
+        configureSegment(control, index: 1, title: "설정", symbol: "gearshape")
+        control.selectedSegment = selection
+        return control
+    }
+
+    func updateNSView(_ nsView: NSSegmentedControl, context: Context) {
+        context.coordinator.selection = $selection
+        if nsView.selectedSegment != selection {
+            nsView.selectedSegment = selection
+        }
+    }
+
+    private func configureSegment(_ control: NSSegmentedControl, index: Int, title: String, symbol: String) {
+        control.setLabel(title, forSegment: index)
+        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium)) {
+            control.setImage(image, forSegment: index)
+        }
+        control.setImageScaling(.scaleProportionallyDown, forSegment: index)
+        control.setWidth(78, forSegment: index)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var selection: Binding<Int>
+
+        init(selection: Binding<Int>) {
+            self.selection = selection
+        }
+
+        @objc func segmentChanged(_ sender: NSSegmentedControl) {
+            let requested = sender.selectedSegment
+            selection.wrappedValue = requested
+            if selection.wrappedValue != requested {
+                sender.selectedSegment = selection.wrappedValue
+            }
         }
     }
 }

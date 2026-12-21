@@ -9,6 +9,10 @@ final class SettingsViewModel: ObservableObject {
     @Published var savedMessage: String = ""
     @Published var isValidating: Bool = false
     @Published var saveError: Bool = false
+    @Published var transcriptionMode: TranscriptionMode = .standard
+    @Published var speakerDiarization: Bool = true
+    @Published var autoSubtitle: Bool = false
+    @Published var autoSubtitleLanguages: [String] = []
 
     private let config = ConfigService.shared
     private var cancellables = Set<AnyCancellable>()
@@ -17,11 +21,60 @@ final class SettingsViewModel: ObservableObject {
         apiKey = config.notionApiKey
         dbUrl = config.notionDbUrl
         dbId = config.notionDbId
+        transcriptionMode = config.transcriptionMode
+        speakerDiarization = config.speakerDiarization
+        autoSubtitle = config.autoSubtitle
+        autoSubtitleLanguages = config.autoSubtitleLanguages
 
         // Auto-extract DB ID when URL changes
         $dbUrl
             .map { ConfigService.extractDbId(from: $0) }
             .assign(to: &$dbId)
+
+        $transcriptionMode
+            .dropFirst()
+            .sink { [weak self] newValue in
+                self?.config.transcriptionMode = newValue
+            }
+            .store(in: &cancellables)
+
+        $speakerDiarization
+            .dropFirst()
+            .sink { [weak self] newValue in
+                self?.config.speakerDiarization = newValue
+            }
+            .store(in: &cancellables)
+
+        $autoSubtitle
+            .dropFirst()
+            .sink { [weak self] newValue in
+                self?.config.autoSubtitle = newValue
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default
+            .publisher(for: .notionConfigDidChange)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let latestMode = self.config.transcriptionMode
+                if self.transcriptionMode != latestMode {
+                    self.transcriptionMode = latestMode
+                }
+                let latestDiarization = self.config.speakerDiarization
+                if self.speakerDiarization != latestDiarization {
+                    self.speakerDiarization = latestDiarization
+                }
+                let latestAutoSubtitle = self.config.autoSubtitle
+                if self.autoSubtitle != latestAutoSubtitle {
+                    self.autoSubtitle = latestAutoSubtitle
+                }
+                let latestLangs = self.config.autoSubtitleLanguages
+                if self.autoSubtitleLanguages != latestLangs {
+                    self.autoSubtitleLanguages = latestLangs
+                }
+            }
+            .store(in: &cancellables)
     }
 
     func save() {
@@ -50,6 +103,16 @@ final class SettingsViewModel: ObservableObject {
                 savedMessage = error.localizedDescription
             }
         }
+    }
+
+    func removeAutoSubtitleLanguage(_ lang: String) {
+        config.removeAutoSubtitleLanguage(lang)
+        autoSubtitleLanguages = config.autoSubtitleLanguages
+    }
+
+    func clearAutoSubtitleLanguages() {
+        config.clearAutoSubtitleLanguages()
+        autoSubtitleLanguages = config.autoSubtitleLanguages
     }
 
     var canSave: Bool {

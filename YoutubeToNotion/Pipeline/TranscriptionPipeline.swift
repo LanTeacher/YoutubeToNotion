@@ -17,18 +17,24 @@ final class TranscriptionPipeline: Sendable {
     // MARK: - Run
 
     /// Process one URL. Reports progress via `onProgress`. Subtitle choice is requested via
-    /// `onSubtitleChoice` (suspends until caller calls the continuation). Returns the result.
+    /// `onSubtitleChoice` when auto-subtitle doesn't resolve a remembered language. Returns the outcome.
     func run(
         url: String,
+        preloadedMetadata: YouTubeMetadata? = nil,
         onProgress: @Sendable @escaping (PipelineProgress) -> Void,
-        onSubtitleChoice: @Sendable @escaping (String, [String]) async -> String?
-    ) async throws -> PipelineResult {
+        onSubtitleChoice: @Sendable @escaping (YouTubeMetadata, [String]) async -> SubtitleChoiceDecision
+    ) async throws -> PipelineRunOutcome {
         let startTime = Date()
 
         // ── Fetch metadata ───────────────────────────────────────────────────
-        onProgress(.init(stage: .fetchingMetadata, percent: 0.02, message: "메타데이터 가져오는 중..."))
-        try Task.checkCancellation()
-        let meta = try await youtube.fetchMetadata(url: url)
+        let meta: YouTubeMetadata
+        if let preloadedMetadata {
+            meta = preloadedMetadata
+        } else {
+            onProgress(.init(stage: .fetchingMetadata, percent: 0.02, message: "메타데이터 가져오는 중..."))
+            try Task.checkCancellation()
+            meta = try await youtube.fetchMetadata(url: url)
+        }
 
         // ── Duplicate check ──────────────────────────────────────────────────
         onProgress(.init(stage: .checkingDuplicate, percent: 0.05, message: "중복 확인 중..."))
@@ -44,7 +50,22 @@ final class TranscriptionPipeline: Sendable {
         var chosenLang: String? = nil
 
         if !subtitleLangs.isEmpty {
-            chosenLang = await onSubtitleChoice(meta.title, subtitleLangs)
+            if config.autoSubtitle,
+               let autoLang = config.matchingAutoSubtitleLanguage(in: subtitleLangs) {
+                chosenLang = autoLang
+            } else {
+                let decision = await onSubtitleChoice(meta, subtitleLangs)
+                switch decision {
+                case .useSubtitle(let lang):
+                    chosenLang = lang
+                case .transcribeWithAI:
+                    chosenLang = nil
+                case .deferToEnd:
+                    return .deferredSubtitle(meta)
+                case .cancelled:
+                    throw CancellationError()
+                }
+            }
         }
 
         // ── Create Notion page ───────────────────────────────────────────────
@@ -85,8 +106,8 @@ final class TranscriptionPipeline: Sendable {
             try await notion.updateStatus("전사")
             try Task.checkCancellation()
 
-            // Time-based progress estimation (speed_factor ≈ 8x real-time)
-            let estimatedSecs = Double(audio.durationSeconds) / 8.0
+            // Time-based progress estimation (Cohere CoreML speed_factor ≈ 12x real-time)
+            let estimatedSecs = Double(audio.durationSeconds) / 12.0
             let transcribeStart = Date()
             let progressTask = Task {
                 while !Task.isCancelled {
@@ -118,15 +139,17 @@ final class TranscriptionPipeline: Sendable {
         try await notion.complete(durationSeconds: meta.durationSeconds, elapsedSeconds: elapsed)
         onProgress(.init(stage: .uploading, percent: 1.0, message: "완료"))
 
-        return PipelineResult(
-            url: url,
-            title: meta.title,
-            text: transcriptText,
-            language: language,
-            notionPageUrl: await notion.pageUrl ?? "",
-            durationSeconds: meta.durationSeconds,
-            elapsedSeconds: elapsed,
-            usedSubtitle: usedSubtitle
+        return .completed(
+            PipelineResult(
+                url: url,
+                title: meta.title,
+                text: transcriptText,
+                language: language,
+                notionPageUrl: await notion.pageUrl ?? "",
+                durationSeconds: meta.durationSeconds,
+                elapsedSeconds: elapsed,
+                usedSubtitle: usedSubtitle
+            )
         )
     }
 

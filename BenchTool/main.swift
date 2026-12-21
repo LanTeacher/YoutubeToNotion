@@ -1,31 +1,10 @@
+import Darwin
+import FluidAudio
 import Foundation
-import WhisperKit
 
 struct ModeConfig {
     let name: String
-    let compressionRatioThreshold: Float
-    let noSpeechThreshold: Float
-    let makeOptions: (String?) -> DecodingOptions
-}
-
-func jaccard(_ a: String, _ b: String) -> Double {
-    let wa = Set(a.lowercased().split(separator: " ").map(String.init))
-    let wb = Set(b.lowercased().split(separator: " ").map(String.init))
-    guard !wa.isEmpty && !wb.isEmpty else { return 0 }
-    return Double(wa.intersection(wb).count) / Double(wa.union(wb).count)
-}
-
-func buildText(from segments: [TranscriptionSegment], crThresh: Float, nsThresh: Float) -> String {
-    var filtered: [String] = []
-    for s in segments {
-        if s.compressionRatio > crThresh { continue }
-        if s.noSpeechProb > nsThresh { continue }
-        let t = s.text.trimmingCharacters(in: .whitespaces)
-        if t.isEmpty { continue }
-        if let last = filtered.last, jaccard(last, t) > 0.9 { continue }
-        filtered.append(t)
-    }
-    return filtered.joined(separator: " ")
+    let transcriptMode: CohereAsrConfig.TranscriptMode
 }
 
 func runProcess(_ path: String, _ args: [String]) throws -> String {
@@ -53,10 +32,10 @@ func downloadAudio(url: String, ytdlp: String) throws -> URL {
     _ = try runProcess(ytdlp, [
         "--format", "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
         "--output", outTpl, "--quiet", "--no-warnings",
-        "--retries", "5", url
+        "--retries", "5", url,
     ])
     let files = try FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)
-    guard let audio = files.first(where: { ["mp3","m4a","opus","webm","wav"].contains($0.pathExtension) }) else {
+    guard let audio = files.first(where: { ["mp3", "m4a", "opus", "webm", "wav"].contains($0.pathExtension) }) else {
         throw NSError(domain: "yt-dlp", code: 1, userInfo: [NSLocalizedDescriptionKey: "no audio file found"])
     }
     return audio
@@ -64,87 +43,96 @@ func downloadAudio(url: String, ytdlp: String) throws -> URL {
 
 @main
 struct Bench {
+    static func deviceRAMGB() -> Int {
+        var size: Int = 0
+        var len = MemoryLayout<Int>.size
+        sysctlbyname("hw.memsize", &size, &len, nil, 0)
+        return size / (1_024 * 1_024 * 1_024)
+    }
+
     static func makeModes() -> [ModeConfig] {
         [
-            ModeConfig(name: "speed", compressionRatioThreshold: 2.8, noSpeechThreshold: 0.6, makeOptions: { lang in
-                DecodingOptions(
-                    verbose: false, task: .transcribe, language: lang,
-                    temperature: 0.0, temperatureIncrementOnFallback: 0.2, temperatureFallbackCount: 0,
-                    usePrefillPrompt: true, skipSpecialTokens: true,
-                    wordTimestamps: false, suppressBlank: true,
-                    compressionRatioThreshold: 2.8, logProbThreshold: -1.5, noSpeechThreshold: 0.6,
-                    concurrentWorkerCount: 4, chunkingStrategy: .vad
-                )
-            }),
-            ModeConfig(name: "standard", compressionRatioThreshold: 2.4, noSpeechThreshold: 0.6, makeOptions: { lang in
-                DecodingOptions(
-                    verbose: false, task: .transcribe, language: lang,
-                    temperature: 0.0, temperatureIncrementOnFallback: 0.2, temperatureFallbackCount: 3,
-                    usePrefillPrompt: true, skipSpecialTokens: true,
-                    wordTimestamps: false, suppressBlank: true,
-                    compressionRatioThreshold: 2.4, logProbThreshold: -1.0, noSpeechThreshold: 0.6,
-                    concurrentWorkerCount: 4, chunkingStrategy: .vad
-                )
-            }),
-            ModeConfig(name: "quality", compressionRatioThreshold: 2.4, noSpeechThreshold: 0.6, makeOptions: { lang in
-                DecodingOptions(
-                    verbose: false, task: .transcribe, language: lang,
-                    temperature: 0.0, temperatureIncrementOnFallback: 0.2, temperatureFallbackCount: 5,
-                    usePrefillPrompt: true, skipSpecialTokens: true,
-                    wordTimestamps: false, suppressBlank: true,
-                    compressionRatioThreshold: 2.4, logProbThreshold: -1.0, noSpeechThreshold: 0.6,
-                    concurrentWorkerCount: 1, chunkingStrategy: nil
-                )
-            }),
+            ModeConfig(name: "standard", transcriptMode: .clean),
+            ModeConfig(name: "quality", transcriptMode: .verbatim),
         ]
     }
 
     static func main() async throws {
         setbuf(stdout, nil)
         setbuf(stderr, nil)
-        print("START args=\(CommandLine.arguments.count)"); fflush(stdout)
         guard CommandLine.arguments.count >= 2 else {
             print("Usage: BenchTool <youtube-url>")
             exit(1)
         }
         let youtubeURL = CommandLine.arguments[1]
-        print("URL: \(youtubeURL)"); fflush(stdout)
+        print("URL: \(youtubeURL)")
 
         let ytdlp = "/Users/larry/Documents/github/YoutubeToNotion/YoutubeToNotion/Resources/Binaries/yt-dlp"
-        let modelPath = "/Users/larry/Library/Application Support/YoutubeToNotion/models/argmaxinc/whisperkit-coreml/openai_whisper-large-v3-v20240930"
+        let isNano = deviceRAMGB() < 16
+        let cohereModel: CohereAsrConfig.Model = isNano ? .transcribe2Nano : .transcribe2
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let modelsDir = appSupport.appendingPathComponent("YoutubeToNotion/models")
+        let cohereDir = modelsDir.appendingPathComponent(cohereModel.repo.folderName)
 
-        print("[1/3] Downloading audio…"); fflush(stdout)
+        print("[1/3] Downloading audio…")
         let audioURL = try downloadAudio(url: youtubeURL, ytdlp: ytdlp)
-        print("  → \(audioURL.lastPathComponent)"); fflush(stdout)
+        print("  → \(audioURL.lastPathComponent)")
 
-        print("[2/3] Loading WhisperKit model…"); fflush(stdout)
-        let pipe = try await WhisperKit(modelFolder: modelPath, verbose: false, prewarm: false, load: true, download: false)
+        print("[2/3] Converting audio & loading Cohere Transcribe 2 (\(cohereModel.rawValue))…")
+        let samples = try AudioConverter().resampleAudioFile(audioURL)
+        let models = try await CoherePipeline.loadModels(
+            encoderDir: cohereDir,
+            decoderDir: cohereDir,
+            vocabDir: cohereDir,
+            model: cohereModel,
+            wordTimestamps: true
+        )
 
-        print("[3/3] Detecting language…"); fflush(stdout)
-        let lang = try? await pipe.detectLanguage(audioPath: audioURL.path).language
-        print("  → language: \(lang ?? "unknown")"); fflush(stdout)
+        let pipeline = CoherePipeline()
 
-        struct Row { let mode: String; let seconds: Double; let chars: Int; let segments: Int; let chunks: Int; let start: String; let end: String; let text: String }
+        struct Row {
+            let mode: String
+            let seconds: Double
+            let chars: Int
+            let words: Int
+            let start: String
+            let end: String
+            let text: String
+        }
         var rows: [Row] = []
 
+        print("[3/3] Running benchmark modes…")
         for mode in makeModes() {
-            print("\n── Running mode: \(mode.name) ──"); fflush(stdout)
-            let opts = mode.makeOptions(lang)
+            print("\n── Running mode: \(mode.name) (\(mode.transcriptMode.rawValue)) ──")
             let t0 = Date()
-            let results = try await pipe.transcribe(audioPath: audioURL.path, decodeOptions: opts)
+            let result = try await pipeline.transcribeLong(
+                audio: samples,
+                models: models,
+                language: nil,
+                transcriptMode: mode.transcriptMode,
+                chunking: .automatic,
+                skipSilentWindows: true
+            )
             let elapsed = Date().timeIntervalSince(t0)
-
-            let allSegments = results.flatMap { $0.segments }
-            let text = buildText(from: allSegments, crThresh: mode.compressionRatioThreshold, nsThresh: mode.noSpeechThreshold)
-            rows.append(Row(mode: mode.name, seconds: elapsed, chars: text.count, segments: allSegments.count, chunks: results.count, start: String(text.prefix(200)), end: String(text.suffix(200)), text: text))
-            print("  time=\(String(format: "%.2f", elapsed))s  chunks=\(results.count)  segments=\(allSegments.count)  chars=\(text.count)"); fflush(stdout)
+            let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let wordCount = result.wordTimings?.count ?? 0
+            rows.append(Row(
+                mode: mode.name,
+                seconds: elapsed,
+                chars: text.count,
+                words: wordCount,
+                start: String(text.prefix(200)),
+                end: String(text.suffix(200)),
+                text: text
+            ))
+            print("  time=\(String(format: "%.2f", elapsed))s  words=\(wordCount)  chars=\(text.count)")
         }
 
         print("\n========================= SUMMARY =========================")
         for r in rows {
             let name = r.mode.padding(toLength: 9, withPad: " ", startingAt: 0)
             let t = String(format: "%6.2f", r.seconds)
-            print("\(name) | time \(t)s | chunks \(r.chunks) | segs \(r.segments) | chars \(r.chars)")
+            print("\(name) | time \(t)s | words \(r.words) | chars \(r.chars)")
         }
         print("\n--- Start of each transcript (first 200 chars) ---")
         for r in rows { print("[\(r.mode)] \(r.start)") }

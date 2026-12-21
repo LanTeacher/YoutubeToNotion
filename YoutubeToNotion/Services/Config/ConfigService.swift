@@ -32,12 +32,13 @@ final class ConfigService: @unchecked Sendable {
         var notionDbUrl: String = ""
         var notionDbId: String = ""
         var keepAudio: Bool = false
-        var whisperModelName: String = ""
         var transcriptionMode: String = "standard"
         // Optional so config.json files written before this field existed still decode
         var speakerDiarization: Bool? = true
         var ytdlpBundledStamp: String? = nil
         var ytdlpLastUpdateCheck: Double? = nil
+        var autoSubtitle: Bool? = false
+        var autoSubtitleLanguages: [String]? = nil
     }
 
     private let configFile = ConfigService.baseDirectory.appendingPathComponent("config.json")
@@ -87,18 +88,19 @@ final class ConfigService: @unchecked Sendable {
         set { lock.withLock { config.keepAudio = newValue }; save() }
     }
 
-    // MARK: - Whisper Model
-
-    var whisperModelName: String {
-        get { lock.withLock { config.whisperModelName } }
-        set { lock.withLock { config.whisperModelName = newValue }; save() }
-    }
-
     // MARK: - Speaker Diarization
 
     var speakerDiarization: Bool {
         get { lock.withLock { config.speakerDiarization ?? true } }
-        set { lock.withLock { config.speakerDiarization = newValue }; save() }
+        set {
+            let changed = lock.withLock {
+                let current = config.speakerDiarization ?? true
+                guard current != newValue else { return false }
+                config.speakerDiarization = newValue
+                return true
+            }
+            if changed { save() }
+        }
     }
 
     // MARK: - yt-dlp Working Copy
@@ -119,7 +121,90 @@ final class ConfigService: @unchecked Sendable {
 
     var transcriptionMode: TranscriptionMode {
         get { lock.withLock { TranscriptionMode(rawValue: config.transcriptionMode) ?? .standard } }
-        set { lock.withLock { config.transcriptionMode = newValue.rawValue }; save() }
+        set {
+            let changed = lock.withLock {
+                let current = TranscriptionMode(rawValue: config.transcriptionMode) ?? .standard
+                guard current != newValue else { return false }
+                config.transcriptionMode = newValue.rawValue
+                return true
+            }
+            if changed { save() }
+        }
+    }
+
+    // MARK: - Auto Subtitle
+
+    var autoSubtitle: Bool {
+        get { lock.withLock { config.autoSubtitle ?? false } }
+        set {
+            let changed = lock.withLock {
+                let current = config.autoSubtitle ?? false
+                guard current != newValue else { return false }
+                config.autoSubtitle = newValue
+                return true
+            }
+            if changed { save() }
+        }
+    }
+
+    var autoSubtitleLanguages: [String] {
+        get { lock.withLock { config.autoSubtitleLanguages ?? [] } }
+        set {
+            let changed = lock.withLock {
+                let current = config.autoSubtitleLanguages ?? []
+                guard current != newValue else { return false }
+                config.autoSubtitleLanguages = newValue
+                return true
+            }
+            if changed { save() }
+        }
+    }
+
+    func addAutoSubtitleLanguage(_ language: String) {
+        let trimmed = language.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let changed = lock.withLock {
+            var current = config.autoSubtitleLanguages ?? []
+            if current.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                return false
+            }
+            current.append(trimmed)
+            config.autoSubtitleLanguages = current
+            return true
+        }
+        if changed { save() }
+    }
+
+    func removeAutoSubtitleLanguage(_ language: String) {
+        let changed = lock.withLock {
+            var current = config.autoSubtitleLanguages ?? []
+            let beforeCount = current.count
+            current.removeAll { $0.caseInsensitiveCompare(language) == .orderedSame }
+            guard current.count != beforeCount else { return false }
+            config.autoSubtitleLanguages = current
+            return true
+        }
+        if changed { save() }
+    }
+
+    func clearAutoSubtitleLanguages() {
+        let changed = lock.withLock {
+            let current = config.autoSubtitleLanguages ?? []
+            guard !current.isEmpty else { return false }
+            config.autoSubtitleLanguages = []
+            return true
+        }
+        if changed { save() }
+    }
+
+    func matchingAutoSubtitleLanguage(in available: [String]) -> String? {
+        let saved = autoSubtitleLanguages
+        for preferred in saved {
+            if let match = available.first(where: { $0.caseInsensitiveCompare(preferred) == .orderedSame }) {
+                return match
+            }
+        }
+        return nil
     }
 
     // MARK: - DB ID Extraction

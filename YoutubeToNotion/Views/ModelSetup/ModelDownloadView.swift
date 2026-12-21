@@ -3,82 +3,52 @@ import SwiftUI
 struct ModelDownloadView: View {
     @ObservedObject var modelManager: ModelManagerService
 
+    private var profile: TranscriptionModelProfile {
+        modelManager.activeProfile
+    }
+
     var body: some View {
         VStack(spacing: 20) {
-            Image(systemName: "arrow.down.circle")
-                .font(.system(size: 48))
+            Image(systemName: "waveform.circle.fill")
+                .font(.system(size: 52))
                 .foregroundStyle(Color.accentColor)
+                .symbolRenderingMode(.hierarchical)
 
-            Text("AI 전사 모델 다운로드")
-                .font(.title2).bold()
+            Text("AI 전사 모델 준비")
+                .font(.title2.weight(.semibold))
 
             if modelManager.isLoadingModel {
-                // Startup: model already downloaded, loading into memory
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     ProgressView()
                     Text("모델 메모리 로딩 중...")
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                .frame(width: 300)
-
-            } else if modelManager.isFetchingModels {
-                ProgressView("모델 목록 불러오는 중...")
-                    .frame(width: 300)
+                .frame(width: 340)
 
             } else if modelManager.isDownloading {
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     ProgressView(value: modelManager.downloadProgress > 0 ? modelManager.downloadProgress : nil)
                         .progressViewStyle(.linear)
-                        .frame(width: 300)
+                        .frame(width: 340)
                     Text(modelManager.statusMessage)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
 
             } else {
-                // Model picker
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("모델 선택")
-                            .font(.headline)
-                        Spacer()
-                        Text("현재 RAM: \(ModelManagerService.deviceRAMGB())GB")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    ScrollView {
-                        VStack(spacing: 2) {
-                            ForEach(modelManager.modelList) { model in
-                                ModelRow(
-                                    model: model,
-                                    isSelected: modelManager.selectedModelName == model.name,
-                                    isRecommended: modelManager.recommendedModelName == model.name
-                                ) {
-                                    modelManager.selectedModelName = model.name
-                                }
-                            }
-                        }
-                    }
-                    .frame(height: 220)
-                    .background(Color(nsColor: .controlBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
-                    )
-                }
-                .frame(width: 360)
+                profileSummaryCard
+                    .frame(width: 400)
 
                 Button("다운로드 시작") {
                     Task { await modelManager.downloadModel() }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(modelManager.selectedModelName.isEmpty)
+                .controlSize(.large)
+                .adaptiveProminentButtonStyle()
             }
 
-            if !modelManager.statusMessage.isEmpty && !modelManager.isDownloading {
+            if !modelManager.statusMessage.isEmpty && !modelManager.isDownloading && !modelManager.isLoadingModel {
                 Text(modelManager.statusMessage)
                     .font(.caption)
                     .foregroundStyle(modelManager.statusMessage.contains("실패") ? .red : .secondary)
@@ -86,174 +56,79 @@ struct ModelDownloadView: View {
             }
         }
         .padding(32)
-        .frame(minWidth: 440)
-        .task {
-            if modelManager.modelList.isEmpty {
-                await modelManager.fetchModelList()
-            }
-        }
+        .frame(minWidth: 460)
     }
-}
 
-// MARK: - Model Change Sheet (used from Settings)
-
-struct ModelChangeSheet: View {
-    @ObservedObject var modelManager: ModelManagerService
-    @Environment(\.dismiss) private var dismiss
-    @State private var selectedName: String = ""
-    @State private var showConfirm = false
-
-    var body: some View {
-        VStack(spacing: 20) {
-            Text("모델 변경")
-                .font(.title2).bold()
-
-            if modelManager.isFetchingModels {
-                ProgressView("목록 불러오는 중...")
-                    .frame(width: 300)
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("모델 선택")
-                            .font(.headline)
-                        Spacer()
-                        Text("현재 RAM: \(ModelManagerService.deviceRAMGB())GB")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    ScrollView {
-                        VStack(spacing: 2) {
-                            ForEach(modelManager.modelList) { model in
-                                ModelRow(
-                                    model: model,
-                                    isSelected: selectedName == model.name,
-                                    isRecommended: modelManager.recommendedModelName == model.name,
-                                    isCurrent: modelManager.currentModelName == model.name
-                                ) {
-                                    selectedName = model.name
-                                }
-                            }
-                        }
-                    }
-                    .frame(height: 220)
-                    .background(Color(nsColor: .controlBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
-                    )
-                }
-                .frame(width: 360)
+    private var profileSummaryCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("자동 선택된 AI 구성")
+                    .font(.headline)
+                Spacer()
+                Text("기기 RAM \(ModelManagerService.deviceRAMGB())GB")
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    .foregroundStyle(Color.accentColor)
             }
 
-            HStack(spacing: 12) {
-                Button("취소") { dismiss() }
-                    .buttonStyle(.bordered)
-                Button("변경") { showConfirm = true }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(selectedName.isEmpty || selectedName == modelManager.currentModelName)
+            Divider()
+
+            specRow(
+                icon: "waveform",
+                title: "음성 전사",
+                value: profile.displayName,
+                detail: "\(profile.tierLabel) · \(profile.asrSizeDisplay)"
+            )
+
+            specRow(
+                icon: "person.2.wave.2",
+                title: "화자 분리",
+                value: "NVIDIA Nemotron 3 Diarization",
+                detail: "최대 8명 구분 · \(profile.diarizerSizeDisplay)"
+            )
+
+            specRow(
+                icon: "globe",
+                title: "지원 언어",
+                value: "한국어·영어·일본어·중국어 등 14개 주요 언어 지원",
+                detail: "Apple Silicon 온디바이스 처리 (외부 전송 없음)"
+            )
+
+            Divider()
+
+            HStack {
+                Text("총 다운로드 용량")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(profile.totalSizeDisplay)
+                    .font(.callout.weight(.semibold))
             }
         }
-        .padding(32)
-        .frame(minWidth: 440)
-        .alert("모델 변경", isPresented: $showConfirm) {
-            Button("취소", role: .cancel) {}
-            Button("변경", role: .destructive) {
-                modelManager.changeModel(to: selectedName)
-                dismiss()
-            }
-        } message: {
-            let curr = WhisperModelInfo(name: modelManager.currentModelName).displayName
-            let next = WhisperModelInfo(name: selectedName).displayName
-            Text("기존 '\(curr)' 모델을 삭제하고 '\(next)' 모델을 새로 다운로드합니다.")
-        }
-        .onAppear {
-            selectedName = modelManager.currentModelName
-            if modelManager.modelList.isEmpty {
-                Task { await modelManager.fetchModelList() }
-            }
-        }
+        .padding(16)
+        .modernCardSurface(cornerRadius: 12)
     }
-}
 
-// MARK: - Model Row
-
-struct ModelRow: View {
-    let model: WhisperModelInfo
-    let isSelected: Bool
-    let isRecommended: Bool
-    var isCurrent: Bool = false
-    let onTap: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(isSelected ? Color.accentColor : Color(nsColor: .tertiaryLabelColor))
-                .frame(width: 20)
+    private func specRow(icon: String, title: String, value: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.callout)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 20, alignment: .center)
+                .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(model.displayName)
-                        .font(.system(.body, design: .default))
-                        .fontWeight(isSelected ? .semibold : .regular)
-                    if isRecommended {
-                        Text("추천")
-                            .font(.caption2).bold()
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.15))
-                            .foregroundStyle(Color.accentColor)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                    }
-                    if isCurrent {
-                        Text("현재")
-                            .font(.caption2).bold()
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.green.opacity(0.15))
-                            .foregroundStyle(Color.green)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                    }
-                }
-                Text("약 \(model.sizeDisplay)  ·  최소 \(model.minRAMGB)GB RAM")
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(value)
+                    .font(.callout.weight(.medium))
+                Text(detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-
-            Spacer()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(isSelected ? Color.accentColor.opacity(0.08) : Color.clear)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
-    }
-}
-
-// MARK: - Update Alert
-
-struct ModelUpdateAlert: View {
-    let version: String
-    let onUpdate: () -> Void
-    let onDismiss: () -> Void
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "arrow.up.circle.fill")
-                .font(.system(size: 36))
-                .foregroundStyle(.orange)
-            Text("모델 업데이트 가능")
-                .font(.headline)
-            Text("새 버전의 전사 모델이 있습니다.\n업데이트하시겠습니까?")
-                .multilineTextAlignment(.center)
-            HStack(spacing: 12) {
-                Button("나중에") { onDismiss() }
-                    .buttonStyle(.bordered)
-                Button("업데이트") { onUpdate() }
-                    .buttonStyle(.borderedProminent)
-            }
-        }
-        .padding(24)
     }
 }

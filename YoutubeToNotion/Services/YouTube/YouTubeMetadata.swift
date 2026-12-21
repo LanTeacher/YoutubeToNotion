@@ -1,6 +1,6 @@
 import Foundation
 
-struct YouTubeMetadata: Decodable {
+struct YouTubeMetadata: Decodable, Sendable {
     let title: String
     let duration: Double?
     let channel: String?
@@ -12,7 +12,7 @@ struct YouTubeMetadata: Decodable {
 
     var durationSeconds: Int { Int(duration ?? 0) }
     var channelName: String { channel ?? uploader ?? "Unknown" }
-    var subtitleLanguages: [String] { Array(subtitles?.keys ?? [:].keys) }
+    var subtitleLanguages: [String] { (subtitles?.keys).map { $0.sorted() } ?? [] }
     var isLiveOrWasLive: Bool { (is_live ?? false) || (was_live ?? false) }
 
     /// Converts yt-dlp's YYYYMMDD string to "YYYY-MM-DD" for Notion date property.
@@ -23,13 +23,13 @@ struct YouTubeMetadata: Decodable {
 }
 
 /// Type-erased Decodable for JSON values we don't care about.
-struct AnyDecodable: Decodable {
+struct AnyDecodable: Decodable, Sendable {
     init(from decoder: Decoder) throws {
         _ = try? decoder.singleValueContainer()
     }
 }
 
-struct AudioDownloadResult {
+struct AudioDownloadResult: Sendable {
     let audioPath: URL
     let title: String
     let durationSeconds: Int

@@ -1,53 +1,93 @@
-import Foundation
-import WhisperKit
+import CoreML
 import Darwin
+import FluidAudio
+import Foundation
 
-// MARK: - Model Metadata
+// MARK: - RAM-based Single Model Profile
 
-struct WhisperModelInfo: Identifiable, Equatable {
-    let name: String
-    var id: String { name }
+/// Single automatic ASR + diarization stack chosen from device RAM.
+enum TranscriptionModelProfile: Sendable, Equatable {
+    case nano // < 16GB RAM (e.g. 8GB Mac)
+    case full // >= 16GB RAM
 
-    var approximateSizeMB: Int {
-        // Extract explicit size from name (e.g. openai_whisper-large-v3_947MB → 947)
-        if let range = name.range(of: #"_(\d+)MB"#, options: .regularExpression) {
-            let sizeStr = String(name[range]).dropFirst(1).dropLast(2)
-            if let size = Int(sizeStr) { return size }
-        }
-        if name.contains("large") { return name.contains("turbo") ? 1600 : 3100 }
-        if name.contains("medium") { return 1500 }
-        if name.contains("small")  { return 580 }
-        if name.contains("base")   { return 290 }
-        return 150 // tiny
+    static func resolved(forRAMGB ramGB: Int) -> TranscriptionModelProfile {
+        ramGB < 16 ? .nano : .full
     }
 
-    var minRAMGB: Int {
-        let mb = approximateSizeMB
-        if mb >= 3000 { return 16 }
-        if mb >= 1500 { return 12 }
-        if mb >= 900  { return 8 }
-        if mb >= 600  { return 6 }
-        if mb >= 500  { return 6 }
-        if mb >= 250  { return 4 }
-        return 4
+    var cohereModel: CohereAsrConfig.Model {
+        switch self {
+        case .nano: return .transcribe2Nano
+        case .full: return .transcribe2
+        }
+    }
+
+    var cohereRepo: Repo {
+        cohereModel.repo
+    }
+
+    var diarizerConfig: Nemotron3Config {
+        switch self {
+        case .nano: return Nemotron3Config.preset(named: "c128-split-w8a8")!
+        case .full: return .fast128
+        }
     }
 
     var displayName: String {
-        name
-            .replacingOccurrences(of: "openai_whisper-", with: "")
-            .replacingOccurrences(of: "distil-whisper_distil-", with: "Distil-")
-            .replacingOccurrences(of: "-v20240930_turbo", with: " Turbo 2024")
-            .replacingOccurrences(of: "-v20240930", with: " Oct24")
-            .replacingOccurrences(of: "_turbo", with: " Turbo")
-            .replacingOccurrences(of: "-turbo", with: " Turbo")
-            .replacingOccurrences(of: #"_\d+MB"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
+        switch self {
+        case .nano: return "Cohere Transcribe 2 Nano"
+        case .full: return "Cohere Transcribe 2"
+        }
     }
 
-    var sizeDisplay: String {
-        approximateSizeMB >= 1024
-            ? String(format: "%.1fGB", Double(approximateSizeMB) / 1024)
-            : "\(approximateSizeMB)MB"
+    var tierLabel: String {
+        switch self {
+        case .nano: return "경량·고속 (8GB RAM 최적화)"
+        case .full: return "고품질 (16GB+ RAM)"
+        }
+    }
+
+    var asrSizeDisplay: String {
+        switch self {
+        case .nano: return "약 0.5GB"
+        case .full: return "약 4.3GB"
+        }
+    }
+
+    var diarizerSizeDisplay: String {
+        switch self {
+        case .nano: return "약 95MB"
+        case .full: return "약 190MB"
+        }
+    }
+
+    var totalSizeDisplay: String {
+        switch self {
+        case .nano: return "약 0.6GB"
+        case .full: return "약 4.5GB"
+        }
+    }
+
+    var requiredCohereBundles: [String] {
+        let decoderBundle: String
+        switch self {
+        case .nano:
+            decoderBundle = ModelNames.CohereTranscribe.decoderCacheExternalV5Int8CompiledFile
+        case .full:
+            decoderBundle = ModelNames.CohereTranscribe.decoderCacheExternalV5CompiledFile
+        }
+        return [
+            ModelNames.CohereTranscribe.encoderV3CompiledFile,
+            decoderBundle,
+            ModelNames.CohereTranscribe.crossKVCompiledFile,
+            ModelNames.CohereTranscribe.alignmentHeadCompiledFile,
+        ]
+    }
+
+    var requiredCohereFiles: [String] {
+        [
+            ModelNames.CohereTranscribe.vocab,
+            ModelNames.CohereTranscribe.alignmentTokenizer,
+        ]
     }
 }
 
@@ -58,262 +98,225 @@ final class ModelManagerService: ObservableObject {
     static let shared = ModelManagerService()
 
     @Published var isDownloading = false
-    @Published var isLoadingModel = false      // startup load in progress
+    @Published var isLoadingModel = false
     @Published var downloadProgress: Double = 0
     @Published var statusMessage: String = ""
     @Published var isModelReady = false
-    @Published var updateAvailable: String? = nil
 
-    @Published var modelList: [WhisperModelInfo] = []
-    @Published var selectedModelName: String = ""
-    @Published var recommendedModelName: String = ""
-    @Published var isFetchingModels = false
+    nonisolated let activeProfile: TranscriptionModelProfile
+    nonisolated let modelsDirectory: URL
 
-    private var whisperPipeline: WhisperKit?
-    private let downloadBase: URL
+    private var cohereModels: CoherePipeline.LoadedModels?
 
     private init() {
-        downloadBase = ConfigService.baseDirectory
+        activeProfile = TranscriptionModelProfile.resolved(forRAMGB: Self.deviceRAMGB())
+        modelsDirectory = ConfigService.baseDirectory.appendingPathComponent("models")
     }
 
-    /// Absolute path to the on-disk model folder for a given model name.
-    private func modelPath(for name: String) -> URL {
-        downloadBase
-            .appendingPathComponent("models/argmaxinc/whisperkit-coreml")
-            .appendingPathComponent(name)
+    private var cohereModelDirectory: URL {
+        modelsDirectory.appendingPathComponent(activeProfile.cohereRepo.folderName)
     }
 
     // MARK: - RAM Detection
 
-    static func deviceRAMGB() -> Int {
+    nonisolated static func deviceRAMGB() -> Int {
         var size: Int = 0
         var len = MemoryLayout<Int>.size
         sysctlbyname("hw.memsize", &size, &len, nil, 0)
         return size / (1_024 * 1_024 * 1_024)
     }
 
-    // MARK: - Startup
+    // MARK: - Startup & Legacy Cleanup
 
     func checkOnStartup() async {
+        cleanupLegacyWhisperModels()
         guard isModelDownloaded() else { return }
         isLoadingModel = true
+        statusMessage = "전사 모델 메모리 로딩 중..."
         await loadModel()
         isLoadingModel = false
-        if isModelReady { await checkForUpdate() }
+    }
+
+    private func cleanupLegacyWhisperModels() {
+        let legacyDir = modelsDirectory.appendingPathComponent("argmaxinc")
+        if FileManager.default.fileExists(atPath: legacyDir.path) {
+            try? FileManager.default.removeItem(at: legacyDir)
+        }
     }
 
     func isModelDownloaded() -> Bool {
-        let savedName = ConfigService.shared.whisperModelName
-        guard !savedName.isEmpty else { return false }
-        var isDir: ObjCBool = false
-        let path = modelPath(for: savedName)
-        return FileManager.default.fileExists(atPath: path.path, isDirectory: &isDir) && isDir.boolValue
-    }
+        let fm = FileManager.default
+        let dir = cohereModelDirectory
 
-    // MARK: - WhisperKit factory (nonisolated = runs on cooperative thread pool, not main thread)
-
-    nonisolated private func initWhisperKit(at modelPath: String) async throws -> WhisperKit {
-        try await WhisperKit(
-            modelFolder: modelPath,
-            verbose: false,
-            prewarm: false,
-            load: true,
-            download: false
-        )
-    }
-
-    // MARK: - Model List
-
-    func fetchModelList() async {
-        isFetchingModels = true
-        defer { isFetchingModels = false }
-
-        let supported = WhisperKit.recommendedModels()
-        let disabledSet = Set(supported.disabled)
-
-        do {
-            let names = try await WhisperKit.fetchAvailableModels()
-            modelList = names
-                .filter { !disabledSet.contains($0) }
-                .filter { !$0.hasSuffix(".en") }
-                .map { WhisperModelInfo(name: $0) }
-                .sorted { $0.approximateSizeMB < $1.approximateSizeMB }
-        } catch {
-            let fallback = [
-                "openai_whisper-tiny",
-                "openai_whisper-base",
-                "openai_whisper-small",
-                "openai_whisper-medium",
-                "openai_whisper-large-v3_947MB",
-                "openai_whisper-large-v3_turbo",
-                "openai_whisper-large-v3-v20240930_turbo_632MB",
-            ]
-            modelList = fallback
-                .filter { !disabledSet.contains($0) }
-                .map { WhisperModelInfo(name: $0) }
+        for bundle in activeProfile.requiredCohereBundles {
+            let bundleURL = dir.appendingPathComponent(bundle)
+            let manifestURL = bundleURL.appendingPathComponent("coremldata.bin")
+            guard fm.fileExists(atPath: manifestURL.path),
+                  !Self.containsPartialFiles(in: bundleURL) else {
+                return false
+            }
         }
 
-        let ram = Self.deviceRAMGB()
-        let rec = bestModel(from: modelList.map { $0.name }, ramGB: ram)
-        recommendedModelName = rec
-        selectedModelName = rec
-    }
-
-    private func bestModel(from names: [String], ramGB: Int) -> String {
-        // Prefer compact variants (_632MB, _947MB) — faster download, same quality
-        let ranked: [(minRAM: Int, name: String)] = [
-            (16, "openai_whisper-large-v3-v20240930_turbo_632MB"), // ~632MB compact turbo 2024
-            (16, "openai_whisper-large-v3-v20240930_turbo"),       // full precision fallback
-            (8,  "openai_whisper-large-v3_947MB"),                 // ~947MB compact large-v3
-            (8,  "openai_whisper-large-v3_turbo"),                 // turbo
-            (6,  "openai_whisper-small"),
-            (4,  "openai_whisper-base"),
-            (0,  "openai_whisper-tiny"),
-        ]
-        for entry in ranked {
-            if ramGB >= entry.minRAM, names.contains(entry.name) { return entry.name }
+        for file in activeProfile.requiredCohereFiles {
+            let fileURL = dir.appendingPathComponent(file)
+            guard fm.fileExists(atPath: fileURL.path) else {
+                return false
+            }
         }
-        return names.first ?? "openai_whisper-base"
+
+        return true
     }
 
-    // MARK: - Download
+    private static func containsPartialFiles(in directory: URL) -> Bool {
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: nil
+        ) else {
+            return false
+        }
+        for case let item as URL in enumerator where item.pathExtension == "partial" {
+            return true
+        }
+        return false
+    }
+
+    // MARK: - Download & Load
 
     func downloadModel() async {
-        guard !isDownloading, !selectedModelName.isEmpty else { return }
+        guard !isDownloading else { return }
 
-        let modelName = selectedModelName
-
-        // If the model folder is already fully on disk, skip download
-        let localPath = modelPath(for: modelName)
-        if isModelFolderComplete(at: localPath) {
-            saveModelName(modelName)
-            statusMessage = "모델 로딩 중..."
-            isLoadingModel = true
-            await loadModel()
-            isLoadingModel = false
-            return
-        }
-
+        cleanupLegacyWhisperModels()
         isDownloading = true
         downloadProgress = 0
-        statusMessage = "\(modelName) 다운로드 중..."
+        statusMessage = "\(activeProfile.displayName) 다운로드 준비 중..."
+
+        let profile = activeProfile
+        let modelsDir = modelsDirectory
+        let cohereDir = cohereModelDirectory
 
         do {
-            let modelFolderURL = try await WhisperKit.download(
-                variant: modelName,
-                downloadBase: downloadBase
-            ) { [weak self] progress in
-                Task { @MainActor [weak self] in
-                    self?.downloadProgress = progress.fractionCompleted
-                    let pct = Int(progress.fractionCompleted * 100)
-                    self?.statusMessage = "\(modelName) 다운로드 중... \(pct)%"
+            try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
+
+            // Stage 1 (0.00 -> 0.90): Cohere Transcribe 2 ASR
+            if !isModelDownloaded() {
+                statusMessage = "\(profile.displayName) 다운로드 중... 0%"
+                try await Self.downloadCohereModels(repo: profile.cohereRepo, to: modelsDir) { [weak self] progress in
+                    // ModelHub.download(_:to:...) uses downloadPhaseWeight = 0.5, so
+                    // fractionCompleted spans 0.0...0.5 during network download.
+                    let normalized = min(max(progress.fractionCompleted * 2.0, 0), 1.0)
+                    let overall = normalized * 0.90
+                    let pct = Int((overall * 100).rounded())
+                    Task { @MainActor [weak self] in
+                        self?.downloadProgress = overall
+                        self?.statusMessage = "\(profile.displayName) 다운로드 중... \(pct)%"
+                    }
                 }
             }
 
-            // Persist model name BEFORE loading — survives crash/kill during load
-            saveModelName(modelName)
+            downloadProgress = 0.90
+            statusMessage = "화자 분리 모델(Nemotron 3) 다운로드 중..."
 
-            statusMessage = "모델 로딩 중..."
-            // Run off main thread — prevents blocking UI / Cmd+Q
-            let pipe = try await initWhisperKit(at: modelFolderURL.path)
-            whisperPipeline = pipe
+            // Stage 2 (0.90 -> 0.98): NVIDIA Nemotron 3 Diarization
+            try await Self.cacheDiarizerModels(
+                config: profile.diarizerConfig,
+                cacheDirectory: modelsDir
+            ) { [weak self] progress in
+                let overall = 0.90 + min(max(progress.fractionCompleted, 0), 1.0) * 0.08
+                let pct = Int((overall * 100).rounded())
+                Task { @MainActor [weak self] in
+                    self?.downloadProgress = overall
+                    self?.statusMessage = "화자 분리 모델(Nemotron 3) 준비 중... \(pct)%"
+                }
+            }
+
+            // Stage 3 (0.98 -> 1.00): Load Cohere model into memory on ANE
+            downloadProgress = 0.98
+            statusMessage = "전사 모델 메모리 로딩 중..."
+            let loaded = try await Self.loadCohereModels(at: cohereDir, model: profile.cohereModel)
+            cohereModels = loaded
+            downloadProgress = 1.0
             isModelReady = true
             statusMessage = ""
         } catch {
             statusMessage = "실패: \(error.localizedDescription)"
         }
+
         isDownloading = false
     }
 
-    private func saveModelName(_ name: String) {
-        ConfigService.shared.whisperModelName = name
-    }
-
-    private func isModelFolderComplete(at url: URL) -> Bool {
-        let required = ["AudioEncoder.mlmodelc", "MelSpectrogram.mlmodelc", "TextDecoder.mlmodelc"]
-        return required.allSatisfy { file in
-            var isDir: ObjCBool = false
-            return FileManager.default.fileExists(
-                atPath: url.appendingPathComponent(file).path,
-                isDirectory: &isDir
-            ) && isDir.boolValue
-        }
-    }
-
-    // MARK: - Load (already downloaded)
-
     func loadModel() async {
-        let savedName = ConfigService.shared.whisperModelName
-        guard whisperPipeline == nil, !savedName.isEmpty else { return }
-        let savedPath = modelPath(for: savedName).path
-        do {
-            // Run off main thread — prevents blocking UI / Cmd+Q
-            let pipe = try await initWhisperKit(at: savedPath)
-            whisperPipeline = pipe
+        guard cohereModels == nil else {
             isModelReady = true
+            return
+        }
+        let cohereDir = cohereModelDirectory
+        let model = activeProfile.cohereModel
+
+        do {
+            let loaded = try await Self.loadCohereModels(at: cohereDir, model: model)
+            cohereModels = loaded
+            isModelReady = true
+            statusMessage = ""
         } catch {
             statusMessage = "모델 로드 실패: \(error.localizedDescription)"
             isModelReady = false
         }
     }
 
-    // MARK: - Update Check
-
-    func checkForUpdate() async {
-        let savedName = ConfigService.shared.whisperModelName
-        guard !savedName.isEmpty else { return }
-        let localConfigPath = modelPath(for: savedName).appendingPathComponent("config.json")
-        guard let localData = try? Data(contentsOf: localConfigPath),
-              let localJson = try? JSONSerialization.jsonObject(with: localData) as? [String: Any],
-              let localHash = localJson["model_commit_hash"] as? String else { return }
-
-        if let remoteHash = await fetchRemoteCommitHash(), remoteHash != localHash {
-            updateAvailable = remoteHash
-        }
-    }
-
-    private func fetchRemoteCommitHash() async -> String? {
-        let modelName = ConfigService.shared.whisperModelName
-        guard let url = URL(string: "https://huggingface.co/api/models/argmaxinc/whisperkit-coreml/tree/main/\(modelName)"),
-              let (data, _) = try? await URLSession.shared.data(from: url),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-              let oid = json.first?["oid"] as? String else { return nil }
-        return oid
-    }
-
-    func updateModel() async {
-        updateAvailable = nil
-        ConfigService.shared.whisperModelName = ""
-        whisperPipeline = nil
-        isModelReady = false
-        await downloadModel()
-    }
-
-    // MARK: - Model Change (from Settings)
-
-    var currentModelName: String {
-        ConfigService.shared.whisperModelName
-    }
-
-    func changeModel(to newModelName: String) {
-        let modelsDir = downloadBase.appendingPathComponent("models")
-        try? FileManager.default.removeItem(at: modelsDir)
-        ConfigService.shared.whisperModelName = ""
-        whisperPipeline = nil
-        selectedModelName = newModelName
-        isModelReady = false
-        Task { await self.downloadModel() }
-    }
-
-    // MARK: - Pipeline Access
-
-    func pipeline() async throws -> WhisperKit {
-        if let pipe = whisperPipeline { return pipe }
+    func loadedCohereModels() async throws -> CoherePipeline.LoadedModels {
+        if let cohereModels { return cohereModels }
         await loadModel()
-        guard let pipe = whisperPipeline else {
-            throw NSError(domain: "ModelManager", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: "모델 로드 실패"])
+        guard let cohereModels else {
+            let message = statusMessage.isEmpty ? "모델 로드 실패" : statusMessage
+            throw NSError(
+                domain: "ModelManager",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: message]
+            )
         }
-        return pipe
+        return cohereModels
+    }
+
+    // MARK: - Nonisolated FluidAudio Helpers
+
+    nonisolated private static func downloadCohereModels(
+        repo: Repo,
+        to directory: URL,
+        progressHandler: @escaping ProgressHandler
+    ) async throws {
+        try await ModelHub.download(
+            repo,
+            to: directory,
+            progressHandler: progressHandler
+        )
+    }
+
+    nonisolated private static func cacheDiarizerModels(
+        config: Nemotron3Config,
+        cacheDirectory: URL,
+        progressHandler: @escaping ProgressHandler
+    ) async throws {
+        _ = try await Nemotron3Models.loadFromHuggingFace(
+            config: config,
+            cacheDirectory: cacheDirectory,
+            computeUnits: .all,
+            progressHandler: progressHandler
+        )
+    }
+
+    /// Loads Cohere models using FluidAudio's default compute units
+    /// (`.cpuAndNeuralEngine` for both encoder and decoder) so INT8 Nano avoids
+    /// ~10GB GPU materialization spikes.
+    nonisolated private static func loadCohereModels(
+        at cohereDir: URL,
+        model: CohereAsrConfig.Model
+    ) async throws -> CoherePipeline.LoadedModels {
+        try await CoherePipeline.loadModels(
+            encoderDir: cohereDir,
+            decoderDir: cohereDir,
+            vocabDir: cohereDir,
+            model: model,
+            wordTimestamps: true
+        )
     }
 }

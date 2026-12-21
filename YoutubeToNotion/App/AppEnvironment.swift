@@ -33,6 +33,7 @@ final class AppEnvironment: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
+                self.objectWillChange.send()
                 self.isNotionConfigured = !self.config.notionApiKey.isEmpty && !self.config.notionDbId.isEmpty
             }
             .store(in: &cancellables)
